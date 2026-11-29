@@ -211,14 +211,23 @@ namespace Ui
         public static Font Brand(float size, bool bold)
         {
             Init();
-            if (brandFamily != null) { try { return new Font(brandFamily, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point); } catch { } }
+            if (brandFamily != null)
+            {
+                try { return new Font(brandFamily, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point); } catch { }
+                try { return new Font(brandFamily, size, FontStyle.Regular, GraphicsUnit.Point); } catch { }
+            }
             return new Font("Consolas", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         }
 
         public static Font Display(float size, bool bold)
         {
             Init();
-            if (displayFamily != null) { try { return new Font(displayFamily, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point); } catch { } }
+            if (displayFamily != null)
+            {
+                try { return new Font(displayFamily, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point); } catch { }
+                /* 方正大标宋_GBK 只有常规字重：粗体请求失败时退回同族常规，而不是掉回系统雅黑 */
+                try { return new Font(displayFamily, size, FontStyle.Regular, GraphicsUnit.Point); } catch { }
+            }
             return new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         }
     }
@@ -243,6 +252,7 @@ namespace Ui
         int hoverRow = -1;
         bool hoverStart, hoverClose;
         bool hoverUninstall;
+        bool hoverBoot;
         Point dragOffset;
         bool dragging;
         Process running;
@@ -292,11 +302,64 @@ namespace Ui
             return false;
         }
 
-        Font F(float size, bool bold, bool mono)
+        Font F(float size, bool bold, bool latin)
         {
-            string family = mono ? "Consolas" : "Microsoft YaHei UI";
-            float h = mono ? size * 1.06f : size * 1.16f;
-            return new Font(family, h, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+            float h = latin ? size * 1.06f : size * 1.16f;
+            return latin ? Assets.Brand(h, bold) : Assets.Display(h, bold);
+        }
+
+        /* 2.9.1：正文同时吃两支内嵌字体——ASCII / 数字走 Borda，中文走方正大标宋。
+           GDI+ 的 Font 只能指定一个 family，所以按字符类别切 run 画。 */
+        static bool IsLatinChar(char c) { return c < 128; }
+
+        static float FontAscent(Font f, Graphics g)
+        {
+            try
+            {
+                return f.Size * g.DpiY / 72f
+                    * f.FontFamily.GetCellAscent(f.Style) / (float)f.FontFamily.GetEmHeight(f.Style);
+            }
+            catch { return f.GetHeight(g) * 0.8f; }
+        }
+
+        static SizeF MeasureMixed(Graphics g, string text, Font latin, Font cjk)
+        {
+            float w = 0f;
+            using (StringFormat fmt = StringFormat.GenericTypographic)
+            {
+                int i = 0;
+                while (i < text.Length)
+                {
+                    bool isLatin = IsLatinChar(text[i]);
+                    int j = i + 1;
+                    while (j < text.Length && IsLatinChar(text[j]) == isLatin) j += 1;
+                    Font f = isLatin ? latin : cjk;
+                    w += g.MeasureString(text.Substring(i, j - i), f, PointF.Empty, fmt).Width;
+                    i = j;
+                }
+            }
+            return new SizeF(w, Math.Max(latin.GetHeight(g), cjk.GetHeight(g)));
+        }
+
+        static void DrawMixedLine(Graphics g, string text, float x, float y, Font latin, Font cjk, Brush brush)
+        {
+            float baseAscent = FontAscent(cjk, g);
+            using (StringFormat fmt = StringFormat.GenericTypographic)
+            {
+                int i = 0;
+                while (i < text.Length)
+                {
+                    bool isLatin = IsLatinChar(text[i]);
+                    int j = i + 1;
+                    while (j < text.Length && IsLatinChar(text[j]) == isLatin) j += 1;
+                    string run = text.Substring(i, j - i);
+                    Font f = isLatin ? latin : cjk;
+                    float dy = baseAscent - FontAscent(f, g);
+                    g.DrawString(run, f, brush, x, y + dy, fmt);
+                    x += g.MeasureString(run, f, PointF.Empty, fmt).Width;
+                    i = j;
+                }
+            }
         }
 
         string ExeDir
@@ -339,7 +402,7 @@ namespace Ui
             string[] steps = { "关闭 DSH", "校验载荷", "复制插件", "更新 profile", "重新链接", "完成" };
             int phase = finished && !failed ? 5 : (step <= 1 ? 0 : (step <= 2 ? 1 : (step <= 3 ? 2 : (step <= 4 ? 3 : 4))));
             float sx = x;
-            using (Font sf = F(8.2f, false, true))
+            using (Font sf = F(8.2f, false, false))
             {
                 for (int i = 0; i < steps.Length; i++)
                 {
@@ -398,8 +461,22 @@ namespace Ui
                 new Rectangle(0, 0, Width, 3), Palette.Accent, Palette.Alpha(Palette.Accent, 0), LinearGradientMode.Horizontal))
                 g.FillRectangle(glow, 1, 1, Width - 2, 2);
 
-            // 头部（2.7.0）：左侧内嵌 LOGO，右侧品牌行（Borda）+ 标题（方正大标宋）。
-            // 没有内嵌资源时（老版本 exe / 资源缺失）自动退回原来的纯文字排版。
+            // 2.9.1：和主题 HUD 同款的战术铭牌四角（L 形角标）
+            using (Pen corner = new Pen(Color.FromArgb(235, Palette.Accent), 2f))
+            {
+                int o = 2, l = 18;
+                g.DrawLine(corner, o, o, o + l, o);
+                g.DrawLine(corner, o, o, o, o + l);
+                g.DrawLine(corner, Width - o - 1, o, Width - o - 1 - l, o);
+                g.DrawLine(corner, Width - o - 1, o, Width - o - 1, o + l);
+                g.DrawLine(corner, o, Height - o - 1, o + l, Height - o - 1);
+                g.DrawLine(corner, o, Height - o - 1, o, Height - o - 1 - l);
+                g.DrawLine(corner, Width - o - 1, Height - o - 1, Width - o - 1 - l, Height - o - 1);
+                g.DrawLine(corner, Width - o - 1, Height - o - 1, Width - o - 1, Height - o - 1 - l);
+            }
+
+            // 头部：左侧内嵌 LOGO，右侧「EXTERVENTION 主题包安装程序」。
+            // LOGO 本身已带 DSH-EXV-THEME 小字，不再额外叠一行。
             int titleX = 28;
             Bitmap logo = Assets.Logo();
             if (logo != null)
@@ -410,39 +487,27 @@ namespace Ui
                 g.DrawImage(logo, new Rectangle(30, 12, lw, lh));
                 titleX = 30 + lw + 24;
             }
-            using (Font brand = Assets.Brand(10.5f, true))
-                DrawSpaced(g, "DSH EXV THEME", titleX, 20, brand, Palette.Alpha(Palette.Accent, 210), 3.6f);
-            using (Font mono = F(9, false, true))
+            using (Font mono = F(9, false, false))
             using (SolidBrush dimVer = new SolidBrush(Palette.Dim))
                 g.DrawString(ui.Version, mono, dimVer, Width - 92, 25);
 
             // 关闭按钮
             rClose = new Rectangle(Width - 46, 18, 28, 28);
-            using (Font cf = F(11, false, false))
-            using (SolidBrush cb = new SolidBrush(hoverClose ? Palette.Accent : Palette.Dim))
-                g.DrawString("✕", cf, cb, rClose.X + 5, rClose.Y + 2);
-
-            // 标题：中文用内嵌的方正大标宋，产品名换成 Borda，和品牌行同一支字
-            string lead = finished ? (failed ? "安装失败" : "安装完成") : (busy ? "正在安装" : "安装");
-            using (Font cjk = Assets.Display(22f, false))
-            using (Font latin = Assets.Brand(20.5f, false))
-            using (SolidBrush white = new SolidBrush(Palette.Text))
+            using (Pen xp = new Pen(hoverClose ? Palette.Accent : Palette.Dim, 1.4f))
             {
-                float tx = titleX - 2, ty = 44;
-                g.DrawString(lead, cjk, white, tx, ty);
-                if (!busy && !finished)
-                {
-                    SizeF leadSize = g.MeasureString(lead, cjk);
-                    g.DrawString(ui.Product, latin, white, tx + leadSize.Width + 8, ty + 3);
-                }
+                int cx = rClose.X + 14, cy = rClose.Y + 14;
+                g.DrawLine(xp, cx - 5, cy - 5, cx + 5, cy + 5);
+                g.DrawLine(xp, cx - 5, cy + 5, cx + 5, cy - 5);
             }
 
-            using (Font sub = F(9.5f, false, false))
-            using (SolidBrush dimSub = new SolidBrush(Palette.Dim))
-                g.DrawString(busy ? status : (HasOptional() ? "离线一键安装 · 勾选要装的增强包 · 不写入 Windows 卸载项" : "离线一键安装 · 自动装齐三个子插件 · 不写入 Windows 卸载项"), sub, dimSub, titleX, 98);
+            // 主标题：EXTERVENTION 用 Borda，中文用方正大标宋
+            using (Font titleLatin = Assets.Brand(20f, false))
+            using (Font titleCjk = Assets.Display(21.5f, false))
+            using (SolidBrush white = new SolidBrush(Palette.Text))
+                DrawMixedLine(g, "EXTERVENTION\u3000主题包安装程序", titleX - 2, 32, titleLatin, titleCjk, white);
 
             // 分割线
-            using (Pen line = new Pen(Palette.Line, 1)) g.DrawLine(line, 30, 136, Width - 30, 136);
+            using (Pen line = new Pen(Palette.Line, 1)) g.DrawLine(line, 30, 112, Width - 30, 112);
 
             if (busy || finished) DrawProgress(g); else DrawPacks(g);
 
@@ -451,13 +516,21 @@ namespace Ui
             using (Pen line = new Pen(Palette.Line, 1)) g.DrawLine(line, 30, by - 18, Width - 30, by - 18);
             if (!busy && !finished)
             {
-                rBoot = new Rectangle(30, by + 8, 380, 26);
+                /* 2.9.1：整块做成高亮开关，文字在左、勾选框在右 */
+                rBoot = new Rectangle(30, by + 2, 270, 44);
+                bool bootHot = hoverBoot;
+                Color bootFill = bootAfter ? Palette.Alpha(Palette.Accent, 22)
+                    : (bootHot ? Palette.Alpha(Palette.Accent, 10) : Color.Transparent);
+                if (bootFill.A > 0)
+                    using (SolidBrush bf = new SolidBrush(bootFill)) g.FillRectangle(bf, rBoot);
+                using (Pen be = new Pen(bootAfter ? Palette.Accent : Palette.Alpha(Palette.Accent, bootHot ? 130 : 80),
+                    bootAfter ? 1.6f : 1f))
+                    g.DrawRectangle(be, rBoot.X, rBoot.Y, rBoot.Width - 1, rBoot.Height - 1);
                 using (Font f = F(9.5f, false, false))
-                using (SolidBrush b = new SolidBrush(bootAfter ? Palette.Text : Palette.Dim))
-                {
-                    DrawCheck(g, new Rectangle(30, by + 12, 16, 16), bootAfter);
-                    g.DrawString("安装完成后启动 DSH", f, b, 56, by + 9);
-                }
+                using (Font fl = F(9.5f, false, true))
+                using (SolidBrush b = new SolidBrush(bootAfter ? Palette.Text : Palette.Alpha(Palette.Text, 200)))
+                    DrawMixedLine(g, "安装完成后启动 DSH", rBoot.X + 14, rBoot.Y + 13, fl, f, b);
+                DrawCheck(g, new Rectangle(rBoot.Right - 28, rBoot.Y + 14, 16, 16), bootAfter);
             }
             rUninstall = new Rectangle(Width - 342, by + 2, 120, 44);
             if (!busy && installed) DrawDanger(g, rUninstall, finishing ? "卸载中…" : "一键卸载", !finishing, hoverUninstall);
@@ -478,7 +551,7 @@ namespace Ui
         void DrawPacks(Graphics g)
         {
             rows.Clear();
-            int y = 158;
+            int y = 132;
             foreach (PackInfo p in ui.Packs)
             {
                 Rectangle row = new Rectangle(30, y, Width - 60, 70);
@@ -500,21 +573,23 @@ namespace Ui
                 DrawCheck(g, box, on);
 
                 using (Font tf = F(11f, true, false))
+                using (Font tl = F(11f, true, true))
                 using (SolidBrush tb = new SolidBrush(on ? Palette.Text : Palette.Dim))
                 {
-                    g.DrawString(p.Title, tf, tb, row.X + 52, row.Y + 10);
+                    DrawMixedLine(g, p.Title, row.X + 52, row.Y + 10, tl, tf, tb);
                     if (p.Required)
                     {
-                        SizeF tw = g.MeasureString(p.Title, tf);
-                        using (Font lf = F(7.2f, false, true))
+                        SizeF tw = MeasureMixed(g, p.Title, tl, tf);
+                        using (Font lf = F(7.2f, false, false))
                         using (SolidBrush lb = new SolidBrush(Palette.Alpha(Palette.Accent, 150)))
                             g.DrawString("必装", lf, lb, row.X + 52 + tw.Width + 8, row.Y + 15);
                     }
                 }
                 using (Font df = F(8.8f, false, false))
+                using (Font dfl = F(8.8f, false, true))
                 using (SolidBrush db = new SolidBrush(Palette.Alpha(Palette.Dim, 220)))
-                    g.DrawString(p.Desc, df, db, new RectangleF(row.X + 52, row.Y + 33, row.Width - 190, 22));
-                using (Font vf = F(8.5f, false, true))
+                    DrawMixedLine(g, p.Desc, row.X + 52, row.Y + 33, dfl, df, db);
+                using (Font vf = F(8.5f, false, false))
                 using (SolidBrush vb = new SolidBrush(Palette.Alpha(Palette.Accent, 190)))
                 {
                     string ver = (p.Group == "core" ? "" : p.Version + " · ") + p.SizeMb;
@@ -528,51 +603,30 @@ namespace Ui
             using (SolidBrush b = new SolidBrush(Palette.Alpha(Palette.Dim, 200)))
                 g.DrawString(HasOptional() ? "本体三个包为必装项；增强包可自由勾选，之后重跑安装器即可增减。已验证的 DSH 版本：" + ui.Dsh : "三个包会自动全部装上；之后重跑安装器可以修复或卸载。已验证的 DSH 版本：" + ui.Dsh, f, b,
                     new RectangleF(30, y + 2, Width - 60, 34));
-
-            // 流程提示：填掉下方空白，也让人一眼知道安装器会动什么
-            string[] steps = { "关闭 DSH", "校验载荷", "复制插件", "更新 profile", "重新链接", "完成" };
-            using (Font sf = F(8.2f, false, true))
-            {
-                float sx = 30, sy = y + 44;
-                for (int i = 0; i < steps.Length; i++)
-                {
-                    using (SolidBrush num = new SolidBrush(Palette.Alpha(Palette.Accent, 200)))
-                        g.DrawString("0" + (i + 1), sf, num, sx, sy);
-                    float nw = g.MeasureString("0" + (i + 1), sf).Width;
-                    using (SolidBrush st = new SolidBrush(Palette.Alpha(Palette.Dim, 220)))
-                        g.DrawString(steps[i], sf, st, sx + nw + 6, sy);
-                    sx += nw + 6 + g.MeasureString(steps[i], sf).Width + 18;
-                    if (i < steps.Length - 1)
-                    {
-                        using (SolidBrush arrow = new SolidBrush(Palette.Alpha(Palette.Accent, 90)))
-                            g.DrawString("→", sf, arrow, sx - 12, sy);
-                    }
-                }
-            }
         }
 
         void DrawProgress(Graphics g)
         {
             int x = 30, w = Width - 60;
-            using (SolidBrush track = new SolidBrush(Palette.Panel)) g.FillRectangle(track, x, 158, w, 6);
+            using (SolidBrush track = new SolidBrush(Palette.Panel)) g.FillRectangle(track, x, 132, w, 6);
             int fill = stepTotal <= 0 ? 0 : (int)(w * (step / (double)stepTotal));
             if (fill < 4) fill = 4;
-            using (SolidBrush bar = new SolidBrush(Palette.Accent)) g.FillRectangle(bar, x, 158, fill, 6);
-            DrawSteps(g, x, 174);
+            using (SolidBrush bar = new SolidBrush(Palette.Accent)) g.FillRectangle(bar, x, 132, fill, 6);
+            DrawSteps(g, x, 148);
 
-            Rectangle box = new Rectangle(x, 206, w, Height - 206 - 100);
+            Rectangle box = new Rectangle(x, 180, w, Height - 180 - 100);
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(bg, box);
             using (Pen edge = new Pen(Color.FromArgb(70, Palette.Accent), 1)) g.DrawRectangle(edge, box);
-            using (Font mono = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point))
+            using (Font logFont = Assets.Display(9.5f, false))
             using (SolidBrush fb = new SolidBrush(Palette.Alpha(Palette.Text, 225)))
             {
-                float lineH = mono.GetHeight(g) + 2;
+                float lineH = logFont.GetHeight(g) + 2;
                 int maxLines = (int)((box.Height - 16) / lineH);
                 int start = Math.Max(0, logLines.Count - maxLines);
                 float ly = box.Y + 8;
                 for (int i = start; i < logLines.Count; i++)
                 {
-                    g.DrawString(logLines[i], mono, fb, box.X + 12, ly);
+                    g.DrawString(logLines[i], logFont, fb, box.X + 12, ly);
                     ly += lineH;
                 }
             }
@@ -597,7 +651,7 @@ namespace Ui
             using (SolidBrush bg = new SolidBrush(hot && enabled ? Palette.Alpha(red, 56) : Palette.Alpha(red, 14)))
                 g.FillRectangle(bg, r);
             using (Pen edge = new Pen(enabled ? red : Palette.Alpha(red, 70), 1)) g.DrawRectangle(edge, r);
-            using (Font f = new Font("Microsoft YaHei UI", 11.5f, FontStyle.Bold, GraphicsUnit.Point))
+            using (Font f = Assets.Display(11.5f, true))
             using (SolidBrush fg = new SolidBrush(enabled ? red : Palette.Alpha(red, 90)))
             using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(text, f, fg, r, sf);
@@ -616,7 +670,7 @@ namespace Ui
             using (SolidBrush bg = new SolidBrush(fill)) g.FillRectangle(bg, r);
             using (Pen edge = new Pen(enabled ? Palette.Accent : Palette.Alpha(Palette.Dim, 90), 1))
                 g.DrawRectangle(edge, r);
-            using (Font f = new Font("Microsoft YaHei UI", 12.5f, FontStyle.Bold, GraphicsUnit.Point))
+            using (Font f = Assets.Display(12.5f, true))
             using (SolidBrush fg = new SolidBrush(ink))
             using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(text, f, fg, r, sf);
@@ -648,11 +702,13 @@ namespace Ui
             hoverRow = -1;
             for (int i = 0; i < rows.Count; i++) if (rows[i].Key.Contains(e.Location)) hoverRow = i;
             bool prevStart = hoverStart, prevClose = hoverClose;
+            bool prevBoot = hoverBoot;
             hoverStart = rStart.Contains(e.Location);
             hoverUninstall = rUninstall.Contains(e.Location);
+            hoverBoot = rBoot.Contains(e.Location);
             hoverClose = rClose.Contains(e.Location);
-            Cursor = (hoverStart || hoverUninstall || hoverClose || hoverRow >= 0) ? Cursors.Hand : Cursors.Default;
-            if (prevRow != hoverRow || prevStart != hoverStart || prevClose != hoverClose || hoverUninstall) Invalidate();
+            Cursor = (hoverStart || hoverUninstall || hoverClose || hoverBoot || hoverRow >= 0) ? Cursors.Hand : Cursors.Default;
+            if (prevRow != hoverRow || prevStart != hoverStart || prevClose != hoverClose || prevBoot != hoverBoot || hoverUninstall) Invalidate();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

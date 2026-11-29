@@ -288,6 +288,12 @@ const THEME_DEFAULTS = {
       },
       /* 2.7.1：三小只（输入框旁的工具按钮）：大小、跟随/固定两种模式、固定时的角落与边距 */
       tools: { size: 100, mode: 'follow', corner: 'tr', margin: 10 },
+      /* 2.9.1：组件外观。每个组件各存一份，互不影响；和界面比例一样属于本机设置，
+         不进预设，在「HUD → 组件样式」里改，即时生效。 */
+      widgets: {
+        clock: { timeline: true, water: 'minute' },
+        status: { timeline: true },
+      },
     };
     const THEME_ENUMS = {
       'ui.scale': ['1k', '2k', '4k'],
@@ -306,6 +312,8 @@ const THEME_DEFAULTS = {
       'rain.charMode': ['binary', 'zero', 'phosphor'],
       'rain.headGlow': ['glow', 'none', 'streak'],
       'pointer.ripple.mode': ['2d', '3d'],
+      /* 2.9.1：组件外观（时钟水位） */
+      'widgets.clock.water': ['off', 'minute', 'hour', 'day'],
     };
     const themeClone = (value) => JSON.parse(JSON.stringify(value));
     const themeGroup = (source, name) => (source && typeof source === 'object' && source[name] && typeof source[name] === 'object' ? source[name] : {});
@@ -538,6 +546,29 @@ const THEME_DEFAULTS = {
         out.logos.breathing.enabled = false;
         out.vv.breathing.enabled = false;
       }
+      /* 2.9.1：组件外观，每个组件一份（时间轴 / 时钟水位）。
+         开发期的旧写法照读：clock.{water,timeline} 和全局 widgets.timeline 都兜住。 */
+      const widgetsCfg = themeGroup(raw, 'widgets');
+      const legacyClockCfg = themeGroup(raw, 'clock');
+      const accentWater = themeOneOf('widgets.clock.water',
+        themeGroup(widgetsCfg, 'clock').water !== undefined
+          ? themeGroup(widgetsCfg, 'clock').water
+          : (legacyClockCfg.water !== undefined ? legacyClockCfg.water : widgetsCfg.clockWater),
+        THEME_DEFAULTS.widgets.clock.water);
+      const globalTimeline = widgetsCfg.timeline;
+      const pickTimeline = (own, legacy) => {
+        const value = own !== undefined ? own : (legacy !== undefined ? legacy : globalTimeline);
+        return value !== false;
+      };
+      out.widgets = {
+        clock: {
+          timeline: pickTimeline(themeGroup(widgetsCfg, 'clock').timeline, legacyClockCfg.timeline),
+          water: accentWater,
+        },
+        status: {
+          timeline: pickTimeline(themeGroup(widgetsCfg, 'status').timeline, undefined),
+        },
+      };
       return out;
     };
     const themeCreateStore = () => {
@@ -1396,12 +1427,22 @@ resize();
 
     /* 一次页面加载只播一次；开关关掉、系统开了“减少动态效果”都不播。
        动画本身出错就静默放弃：绝不能让开场动画挡住界面。 */
+    /* 不开场动画 / 被增强包接管时，开机收场那一下就不会有人调输入法修复；
+       这里补一个启动后的兜底（2.6 秒后，且确认没有开场层压在上面）。 */
+    const scheduleRepairWithoutBoot = () => {
+      window.setTimeout(() => {
+        try {
+          if (window.__DSH_EXV_BOOT_ACTIVE__) return;
+          scheduleComposerImeRepair();
+        } catch (error) { /* ignore */ }
+      }, 2600);
+    };
     const maybeStartBoot = () => {
       try {
         if (window.__DSH_EXV_BOOT_PLAYED__) return;
         if (window.__DSH_EXV_BOOT_OWNER__) return; /* 增强包（dsh-exv-theme-plus）接管开场 */
-        if (!isBootEnabled()) return;
-        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!isBootEnabled()) { scheduleRepairWithoutBoot(); return; }
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { scheduleRepairWithoutBoot(); return; }
         window.requestAnimationFrame(() => {
           if (window.__DSH_EXV_BOOT_OWNER__) return; /* 同一帧内后到的增强包也要让位 */
           window.__DSH_EXV_BOOT_PLAYED__ = true;
@@ -1576,6 +1617,13 @@ const VV_OPTIONS = [
       { id: '1k', label: '1K' },
       { id: '2k', label: '2K' },
       { id: '4k', label: '4K' },
+    ];
+    /* 2.9.1：时钟水位周期——关 / 每分钟 / 每小时 / 每天（水位按这个周期涨满再落回） */
+    const CLOCK_WATER_OPTIONS = [
+      { id: 'off', label: '关' },
+      { id: 'minute', label: '每分钟' },
+      { id: 'hour', label: '每小时' },
+      { id: 'day', label: '每天' },
     ];
     const UI_SCALE_LABELS = { '1k': '1K', '2k': '2K', '4k': '4K' };
     const SCAN_MODE_OPTIONS = [      { id: '2d', label: '2D' },
@@ -1966,27 +2014,65 @@ const VV_OPTIONS = [
       '.dsh-widget.is-editing { z-index: 19; pointer-events: auto; cursor: move; }',
       '.dsh-widget-scale { position: relative; display: block; }',
       '.dsh-widget-balance { box-sizing: border-box; min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 16px; background: rgba(0, 0, 0, 0.58); border: 2px solid rgba(var(--dsh-accent-rgb), 0.55); box-shadow: 0 0 18px rgba(var(--dsh-accent-rgb), 0.18), inset 0 0 24px rgba(var(--dsh-accent-rgb), 0.06); }',
-      /* 余额下降：整块底变主题色（与常态同透明度），数字转黑，停手 1s 后还原 */
-      '.dsh-widget-balance.is-spending { background: rgba(var(--dsh-accent-rgb), 0.58); border-color: var(--dsh-accent-text); box-shadow: 0 0 26px rgba(var(--dsh-accent-rgb), 0.45), inset 0 0 24px rgba(0, 0, 0, 0.10); }',
-      '.dsh-widget-balance.is-spending .dsh-widget-title { color: var(--dsh-accent-ink) !important; }',
-      '.dsh-widget-balance.is-spending .dsh-seg { filter: brightness(0); }',
-      '.dsh-widget-balance.is-spending .dsh-dot { background: #000; box-shadow: none; }',
-      '.dsh-widget-balance.is-spending .dsh-colon::before, .dsh-widget-balance.is-spending .dsh-colon::after { background: #000; box-shadow: none; }',
-      '.dsh-widget-balance.is-spending .dsh-widget-value { color: var(--dsh-accent-ink); }',
+
       /* 2.2：时钟和余额 / 峰谷共用同一张卡片，边框显式钉成 2px，防止被后续规则带偏 */
       '.dsh-widget-clock { border-width: 2px; }',
-      /* 2.2：余额卡底部一行——本金 / 赠金明细，右边接预测速率和涨跌三角。
-         标题保持居中，速率不再占用标题行。 */
-      '.dsh-widget-detail { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: 0.06em; color: rgba(var(--dsh-accent-text-rgb), 0.55); white-space: nowrap; }',
-      '.dsh-widget-detail b { font-weight: 400; color: rgba(var(--dsh-accent-text-rgb), 0.88); font-variant-numeric: tabular-nums; }',
-      '.dsh-widget-trend { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; letter-spacing: 0.04em; color: rgba(var(--dsh-accent-text-rgb), 0.78); font-variant-numeric: tabular-nums; white-space: nowrap; }',
-      '.dsh-widget-trend[data-up="1"] { color: var(--dsh-accent-text); }',
-      '.dsh-widget-arrow { display: block; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; }',
-      '.dsh-widget-arrow[data-dir="down"] { border-top: 6px solid var(--dsh-accent); }',
-      '.dsh-widget-arrow[data-dir="up"] { border-bottom: 6px solid var(--dsh-accent); }',
-      '.dsh-widget-balance.is-spending .dsh-widget-detail, .dsh-widget-balance.is-spending .dsh-widget-detail b, .dsh-widget-balance.is-spending .dsh-widget-trend { color: var(--dsh-accent-ink) !important; text-shadow: none; }',
-      '.dsh-widget-balance.is-spending .dsh-widget-arrow[data-dir="down"] { border-top-color: var(--dsh-accent-ink); }',
-      '.dsh-widget-balance.is-spending .dsh-widget-arrow[data-dir="up"] { border-bottom-color: var(--dsh-accent-ink); }',
+      /* 2.9.1：时钟「战术铭牌」——细框 + 四角 L 形角标；卡里蓄一层水；上沿可选滚动直尺。
+         水波用「遮罩 + 主题色」而不是把颜色烤进 SVG（换色卡 / 无极调色后不会变脏）；
+         直尺与波浪都只动 transform，水位只改高度，不碰 canvas。 */
+      '.dsh-clock { position: relative; width: max-content; }',
+      '.dsh-clock-plate { position: relative; overflow: hidden; border-width: 1px; border-color: rgba(var(--dsh-accent-rgb), 0.34); padding: 12px 20px 11px; box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); }',
+      '.dsh-clock-plate::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 14px no-repeat; }',
+      /* 开时间轴时，上沿那条边被中间的三角照亮（中间亮、两头渐隐） */
+      '.dsh-clock[data-timeline] .dsh-clock-plate::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 4; pointer-events: none; background: linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0), rgba(var(--dsh-accent-rgb), .92) 50%, rgba(var(--dsh-accent-rgb), 0)); }',
+      '.dsh-clock-ruler { position: relative; width: 100%; height: 18px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }',
+      /* 直尺：1 秒一格（10px）、10 秒中刻、1 分钟长刻，量程比上一版收紧到 ±10 秒。
+         2400px 宽的尺面以中线为原点（left:50% + margin-left:-1200px + background-position:1200px），
+         相位由 rAF 每帧按真实时间算，所以刻度永远对得上钟，也不会「走过一段就没了」。 */
+      '.dsh-clock-tape { position: absolute; top: 0; bottom: 0; left: 50%; margin-left: -1200px; width: 2400px; background-repeat: repeat-x, repeat-x, repeat-x; background-position: 1200px 100%, 1200px 100%, 1200px 100%; background-size: 10px 5px, 100px 8px, 600px 12px; background-image: repeating-linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0.30) 0 1px, rgba(var(--dsh-accent-rgb), 0) 1px 10px), repeating-linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0.55) 0 1px, rgba(var(--dsh-accent-rgb), 0) 1px 100px), repeating-linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0.85) 0 2px, rgba(var(--dsh-accent-rgb), 0) 2px 600px); will-change: transform; }',
+      '.dsh-clock-pointer { position: absolute; left: 50%; bottom: 0; width: 2px; height: 17px; margin-left: -1px; background: var(--dsh-accent); box-shadow: 0 0 6px rgba(var(--dsh-accent-rgb), .90), 0 0 16px rgba(var(--dsh-accent-rgb), .45); }',
+      '.dsh-clock-mark { position: absolute; left: 50%; top: 13px; width: 11px; height: 10px; margin-left: -5.5px; z-index: 6; background: var(--dsh-accent); clip-path: polygon(50% 0, 100% 100%, 0 100%); filter: drop-shadow(0 0 5px rgba(var(--dsh-accent-rgb), .85)); pointer-events: none; }',
+      '.dsh-clock-water { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: rgba(var(--dsh-accent-rgb), 0.07); }',
+      '.dsh-clock-water[data-flash] { animation: dsh-clock-full .9s ease-in-out; }',
+      '.dsh-clock-wave { position: absolute; left: 0; top: -4px; width: 200%; height: 10px; background-color: rgba(var(--dsh-accent-rgb), 0.10); -webkit-mask-image: var(--dsh-clock-wave-img); mask-image: var(--dsh-clock-wave-img); -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; -webkit-mask-size: 120px 10px; mask-size: 120px 10px; animation: dsh-clock-wave 9s linear infinite; will-change: transform; }',
+      '.dsh-clock-wave[data-wave="1"] { top: -6px; background-color: rgba(var(--dsh-accent-rgb), 0.05); animation-duration: 13s; }',
+      '.dsh-clock-wave[data-wave="2"] { top: -5px; background-color: rgba(var(--dsh-accent-rgb), 0.08); animation-duration: 9.5s; animation-direction: reverse; }',
+      '.dsh-clock-wave[data-wave="3"] { top: -4px; background-color: rgba(var(--dsh-accent-rgb), 0.13); animation-duration: 6.5s; }',
+      '.dsh-clock-body { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 5px; }',
+      /* 2.9.1：标题的英文换成新字母表（LED 笔画），字距收紧；中文保持原字体 */
+      '.dsh-title-led { display: flex; align-items: center; justify-content: center; gap: 6px; letter-spacing: 0; }',
+      '.dsh-title-led .dsh-seven { gap: 2px; }',
+      '.dsh-title-cn { letter-spacing: 0.18em; }',
+      /* 2.9.1：高峰时整张卡滚一道很淡的警戒线（45° 斜纹，只透一点点） */
+      '.dsh-status-hazard { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; transition: opacity .5s ease; }',
+      '.dsh-status-hazard[data-fading] { opacity: 0; }',
+      '.dsh-status-hazard::before { content: ""; position: absolute; left: -60%; top: -60%; width: 220%; height: 220%;'
+        + ' transform: rotate(45deg);'
+        + ' background: repeating-linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0.045) 0 9px, rgba(var(--dsh-accent-rgb), 0) 9px 34px);'
+        + ' animation: dsh-status-hazard 7s linear infinite; }',
+      '@keyframes dsh-status-hazard { from { transform: rotate(45deg) translateX(0); } to { transform: rotate(45deg) translateX(34px); } }',
+      '.dsh-clock-date { display: flex; align-items: center; gap: 8px; width: 100%; }',
+      '.dsh-clock-date .dsh-widget-date { width: auto; flex: 1 1 auto; gap: 2px; }',
+      '.dsh-clock-weekday { flex: none; display: flex; align-items: center; gap: 1px; opacity: 0.92; }',
+      '@keyframes dsh-clock-wave { from { transform: translateX(0); } to { transform: translateX(-120px); } }',
+      '@keyframes dsh-clock-full { 0% { opacity: 1; } 20% { opacity: 0.25; } 45% { opacity: 0.95; } 70% { opacity: 0.35; } 100% { opacity: 1; } }',
+      '@media (prefers-reduced-motion: reduce) { .dsh-clock-wave, .dsh-clock-water[data-flash] { animation: none !important; } }',
+      /* 2.9.1：余额扣款时从数字下方掉出的方块粒子。画布比卡片高，
+         粒子可以落到卡片外；方块、大小、重力都在 canvas 里逐帧算。 */
+      '.dsh-balance-particles { position: absolute; left: -80px; top: 0; width: calc(100% + 160px); height: 100vh; z-index: 3; pointer-events: none; }',
+      /* 2.9.1：扣款高亮 = 和峰谷高峰期同一套主题色填充 + 警戒线；结束前 1s 保持、
+         最后 0.5s 淡出。抖动只给余额卡（组件本体的「进食」感）。 */
+      '.dsh-balance { transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }',
+      '.dsh-balance[data-fading="1"] { transition-duration: .5s; }',
+      '.dsh-widget-balance[data-spending="1"] { background-color: rgba(var(--dsh-accent-text-rgb), 0.15); border-color: rgba(var(--dsh-accent-text-rgb), 0.90); box-shadow: 0 0 22px rgba(var(--dsh-accent-rgb), 0.28), inset 0 0 24px rgba(var(--dsh-accent-rgb), 0.10); }',
       '.dsh-widget-title { font-size: 13px; letter-spacing: 0.3em; color: rgba(var(--dsh-accent-text-rgb), 0.80); }',
       '.dsh-seven { display: flex; align-items: center; gap: 3px; }',
       '.dsh-seg { width: 22px; height: 36px; display: block; }',
@@ -2184,8 +2270,18 @@ const VV_OPTIONS = [
       '.dsh-bg-reset { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 20px; height: 18px; padding: 0; background: transparent; border: 1px solid rgba(var(--dsh-accent-rgb), 0.35); color: rgba(var(--dsh-accent-text-rgb), 0.80) !important; cursor: pointer; transition: background-color .12s ease, border-color .12s ease, opacity .12s ease; }',
       '.dsh-bg-reset[data-idle] { opacity: 0.35; }',
       '.dsh-bg-reset[data-idle]:hover { opacity: 1; }',
-      /* 剪贴板组件：三个可拖动的小方块 */
-      '.dsh-clip-slot { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px 7px; box-sizing: border-box; background: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 2px solid rgba(var(--dsh-accent-rgb), 0.58); pointer-events: auto; will-change: transform; }',
+      /* 剪贴板组件：三个可拖动的小方块；2.9.1 起换成战术铭牌边框（细框 + 四角 L 形角标） */
+      '.dsh-clip-slot { overflow: hidden; display: flex; flex-direction: column; gap: 5px; padding: 9px 10px 7px; box-sizing: border-box; background: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.34); box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); pointer-events: auto; will-change: transform; }',
+      '.dsh-clip-slot::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 14px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 14px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 14px no-repeat; }',
+      '.dsh-widget.is-editing.dsh-clip-slot::before { content: none; }',
       '.dsh-clip-slot:hover { border-color: rgba(var(--dsh-accent-text-rgb), 0.78); box-shadow: 0 0 16px rgba(var(--dsh-accent-rgb), 0.18); }',
       /* 有内容时不再给“+”留位置，正文吃满剩余高度 */
       '.dsh-clip-slot[data-filled] .dsh-clip-body { flex: 1 1 auto; min-height: 0; max-height: none; }',
@@ -2193,7 +2289,7 @@ const VV_OPTIONS = [
       /* 编辑模式与其它组件统一：空槽只显示条纹占位，有内容只换成编辑态边框 */
       '.dsh-widget.is-editing.dsh-clip-slot[data-empty] { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }',
       '.dsh-widget.is-editing.dsh-clip-slot[data-filled] { border: 2px solid var(--dsh-accent); box-shadow: 0 0 22px rgba(var(--dsh-accent-rgb), 0.45); }',
-      '.dsh-clip-head { flex: none; font-size: 11px; letter-spacing: 0.18em; color: rgba(var(--dsh-accent-text-rgb), 0.72); }',
+      '.dsh-clip-head { display: flex; align-items: center; gap: 6px; flex: none; font-size: 11px; letter-spacing: 0.18em; color: rgba(var(--dsh-accent-text-rgb), 0.72); }',
       '.dsh-widget.is-editing.dsh-clip-slot .dsh-clip-head { padding-left: 20px; }',
       '.dsh-clip-body { flex: 0 1 auto; min-height: 26px; max-height: 46%; overflow: hidden; font-size: 13px; line-height: 1.45; color: rgba(var(--dsh-accent-text-rgb), 0.94); white-space: pre-wrap; word-break: break-word; cursor: pointer; }',
       '.dsh-clip-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }',
@@ -2220,7 +2316,18 @@ const VV_OPTIONS = [
       '.dsh-clip-chip[data-filled] { background: rgba(var(--dsh-accent-rgb), 0.30); color: var(--dsh-accent-text) !important; }',
       '.dsh-clip-chip:hover { background: var(--dsh-accent); color: var(--dsh-accent-ink) !important; border-color: var(--dsh-accent-text); }',
       /* 2.4.0：内置记事本 / 待办组件（取代 @local/notepad 悬浮窗） */
-      '.dsh-np { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: rgba(0, 0, 0, 0.58); border: 2px solid rgba(var(--dsh-accent-rgb), 0.58); box-shadow: 0 0 18px rgba(var(--dsh-accent-rgb), 0.18), inset 0 0 24px rgba(var(--dsh-accent-rgb), 0.06); color: var(--dsh-accent-text); font-family: "Consolas", "Cascadia Mono", "Microsoft YaHei", monospace; }',
+      '.dsh-np { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: rgba(0, 0, 0, 0.58); border: 1px solid rgba(var(--dsh-accent-rgb), 0.34); box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); color: var(--dsh-accent-text); font-family: "Consolas", "Cascadia Mono", "Microsoft YaHei", monospace; }',
+      '.dsh-np::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 15px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 15px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 15px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 15px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 15px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 15px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 15px 2px no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 15px no-repeat; }',
+      /* 最小化成一条时也保留四角；上下两对 L 在这个高度里会几乎接上，正好形成 [ ] 的观感 */
+      '.dsh-np[data-minimized="1"] .dsh-np-head { height: 30px; flex: 0 0 30px; min-height: 0; }',
       '.dsh-np:hover { border-color: rgba(var(--dsh-accent-text-rgb), 0.78); }',
       '.dsh-widget.is-editing .dsh-np { border: 2px solid var(--dsh-accent); box-shadow: 0 0 22px rgba(var(--dsh-accent-rgb), 0.45); }',
       '.dsh-np-head { flex: none; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 9px; background: rgba(var(--dsh-accent-rgb), 0.09); border-bottom: 1px solid rgba(var(--dsh-accent-rgb), 0.25); user-select: none; }',
@@ -2291,8 +2398,9 @@ const VV_OPTIONS = [
       '.dsh-np[data-edit="0"] .dsh-np-dots { opacity: 0.32; }',
       '.dsh-np-add { flex: none; box-sizing: border-box; min-height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; background: rgba(var(--dsh-accent-rgb), 0.06); border: 1px dashed rgba(var(--dsh-accent-rgb), 0.45); color: rgba(var(--dsh-accent-text-rgb), 0.80) !important; font-size: 20px; line-height: 1; cursor: pointer; }',
       '.dsh-np-add:hover { background: rgba(var(--dsh-accent-rgb), 0.10); border-color: var(--dsh-accent-text); border-style: solid; color: var(--dsh-accent-text) !important; }',
-      '.dsh-np-resize { position: absolute; right: 0; bottom: 0; z-index: 3; width: 16px; height: 16px; cursor: nwse-resize; background: var(--dsh-accent); clip-path: polygon(100% 0, 100% 100%, 0 100%); opacity: 0.85; }',
-      '.dsh-np-resize:hover { background: #ffffff; opacity: 1; }',
+      '.dsh-np-resize { position: absolute; right: 0; bottom: 0; z-index: 6; width: 22px; height: 22px; cursor: nwse-resize; background: transparent; pointer-events: auto; touch-action: none; }',
+      '.dsh-np-resize::after { content: ""; position: absolute; right: 6px; bottom: 6px; width: 5px; height: 5px; background: rgba(var(--dsh-accent-rgb), 0.92); box-shadow: 0 0 6px rgba(var(--dsh-accent-rgb), 0.55); }',
+      '.dsh-np-resize:hover::after { background: var(--dsh-accent-text); box-shadow: 0 0 8px rgba(var(--dsh-accent-rgb), 0.85); }',
       /* 记事本要能点、能写：非编辑态也浮在会话正文之上（其它组件沉在正文之下），
          编辑态仍走 .dsh-widget.is-editing 的 19。 */
       '.dsh-widget[data-widget-id="notepad"]:not(.is-editing) { z-index: 18; }',
@@ -2626,22 +2734,23 @@ const VV_OPTIONS = [
        不再逐段改 class / 重画 SVG。辉光直接烤进位图，省掉每段的滤镜层。
        返回 data URL；极端情况下画布不可用就退回原来的 SVG。 */
     const sevenSprite = (() => {
-      let cached = undefined;
-      let cachedAccent = null;
       const CELL_W = 44;
       const CELL_H = 72;
       const SCALE = 3;
       const GLOW = 4;
-      return () => {
-        if (cached !== undefined && cachedAccent === accentNow) return cached;
-        cachedAccent = accentNow;
-        cached = null;
+      /* 两套缓存：常规（暗段 18%）和小字（暗段 10%，日期那一行用，缩到 11×18 也认得出） */
+      const cache = { normal: { url: undefined, accent: null }, dim: { url: undefined, accent: null } };
+      return (dim) => {
+        const slot = dim ? cache.dim : cache.normal;
+        if (slot.url !== undefined && slot.accent === accentNow) return slot.url;
+        slot.accent = accentNow;
+        slot.url = null;
         try {
           const canvas = document.createElement('canvas');
           canvas.width = CELL_W * 10 * SCALE;
           canvas.height = CELL_H * SCALE;
           const context = canvas.getContext('2d');
-          if (!context) return cached;
+          if (!context) return slot.url;
           const trace = (points) => {
             context.beginPath();
             points.split(' ').forEach((pair, index) => {
@@ -2655,14 +2764,17 @@ const VV_OPTIONS = [
             const lit = SEG_DIGITS[String(digit)] || '';
             context.save();
             context.translate(digit * CELL_W * SCALE, 0);
-            context.fillStyle = accentRgba(0.18);
-            for (const name of Object.keys(SEG_POINTS)) {
-              if (lit.indexOf(name) >= 0) continue;
-              trace(SEG_POINTS[name]);
-              context.fill();
+            /* 小字模式不要暗段：11×18 下暗段会被点亮的辉光抬起来，整行发糊 */
+            if (!dim) {
+              context.fillStyle = accentRgba(0.18);
+              for (const name of Object.keys(SEG_POINTS)) {
+                if (lit.indexOf(name) >= 0) continue;
+                trace(SEG_POINTS[name]);
+                context.fill();
+              }
             }
             context.shadowColor = accentRgba(0.9);
-            context.shadowBlur = GLOW * SCALE;
+            context.shadowBlur = (dim ? 2.5 : GLOW) * SCALE;
             context.fillStyle = accentCss();
             for (const name of Object.keys(SEG_POINTS)) {
               if (lit.indexOf(name) < 0) continue;
@@ -2671,16 +2783,16 @@ const VV_OPTIONS = [
             }
             context.restore();
           }
-          cached = canvas.toDataURL('image/png');
+          slot.url = canvas.toDataURL('image/png');
         } catch (error) {
-          cached = null;
+          slot.url = null;
         }
-        return cached;
+        return slot.url;
       };
     })();
 
-    function SevenDigit({ value, small = false, compact = false }) {
-      const sprite = sevenSprite();
+    function SevenDigit({ value, small = false, compact = false, dim = false, size }) {
+      const sprite = sevenSprite(dim);
       const digit = SEG_DIGITS[value] ? String(value) : '0';
       if (!sprite) {
         const lit = SEG_DIGITS[digit] || '';
@@ -2692,8 +2804,8 @@ const VV_OPTIONS = [
           })),
         );
       }
-      const width = small ? 11 : compact ? 16 : 22;
-      const height = small ? 18 : compact ? 26 : 36;
+      const width = size ? size[0] : small ? 11 : compact ? 16 : 22;
+      const height = size ? size[1] : small ? 18 : compact ? 26 : 36;
       return h('span', {
         className: 'dsh-seg',
         style: {
@@ -2707,8 +2819,8 @@ const VV_OPTIONS = [
       });
     }
 
-    function CurrencySymbol() {
-      return h('svg', { viewBox: '0 0 44 72', className: 'dsh-seg dsh-currency-svg' },
+    function CurrencySymbol({ w = 22, h: height = 36 }) {
+      return h('svg', { viewBox: '0 0 44 72', className: 'dsh-seg dsh-currency-svg', style: { width: w + 'px', height: height + 'px' } },
         h('path', {
           d: 'M10 8 L22 30 L34 8 M22 30 L22 62 M10 38 L34 38 M10 48 L34 48',
           strokeWidth: '4',
@@ -2718,12 +2830,17 @@ const VV_OPTIONS = [
       );
     }
 
-    function SevenNumber({ text, currency = true, className = '', compact = false }) {
+    function SevenNumber({ text, currency = true, className = '', compact = false, dim = false, size }) {
       const small = className.indexOf('dsh-widget-date') >= 0;
-      const children = currency ? [h(CurrencySymbol, { key: 'currency' })] : [];
+      const children = currency ? [h(CurrencySymbol, { key: 'currency', w: size ? size[0] : 22, h: size ? size[1] : 36 })] : [];
       text.split('').forEach((char, index) => {
         if (char === '.') {
-          children.push(h('span', { key: `dot${index}`, className: 'dsh-dot' }));
+          /* 自动缩档时小数点跟着缩，不然会和数字脱节 */
+          children.push(h('span', {
+            key: `dot${index}`,
+            className: 'dsh-dot',
+            style: size ? { width: Math.max(2, Math.round(size[0] * 0.14)) + 'px', height: Math.max(2, Math.round(size[0] * 0.14)) + 'px' } : undefined,
+          }));
           return;
         }
         if (char === ':') {
@@ -2734,7 +2851,7 @@ const VV_OPTIONS = [
           children.push(h('span', { key: `space${index}`, className: 'dsh-date-space' }));
           return;
         }
-        children.push(h(SevenDigit, { key: `digit${index}`, value: char, small, compact }));
+        children.push(h(SevenDigit, { key: `digit${index}`, value: char, small, compact, dim, size }));
       });
       return h('div', { className: className ? 'dsh-seven ' + className : 'dsh-seven' }, children);
     }
@@ -2744,15 +2861,8 @@ const VV_OPTIONS = [
       const number = Number(value);
       if (!Number.isFinite(number)) return null;
       const text = number.toFixed(2);
-      return text.length > 9 ? number.toFixed(0) : text;
-    };
-
-    /* 2.2：消耗速率。余额按 10 秒轮询，用最近 45 秒内的首尾样本估每秒下降；
-       长时间没变化就自然回到 0。低于 0.01 时多给一位小数，否则只会显示 -0.00/s。 */
-    const formatBurnRate = (rate) => {
-      if (!Number.isFinite(rate) || rate <= 0.0005) return '0.00/s';
-      const digits = rate >= 0.01 ? 2 : 3;
-      return '-' + rate.toFixed(digits) + '/s';
+      /* 2.9.1：数码管会自动缩档，小数位可以留到 12 个字符再退化成整数 */
+      return text.length > 12 ? number.toFixed(0) : text;
     };
 
     /**
@@ -2980,26 +3090,36 @@ const VV_OPTIONS = [
       } catch (error) { /* ignore */ }
     };
     /* 2.7.0：收场后用户往往是过一会儿才点输入框。除了当时立刻修一次，
-       再盯 10 秒内的第一次聚焦补修一次，避免「这次开机又打不了中文」。 */
+       再盯到「输入法真的用起来」为止：每次聚焦输入框补修一次（最多 3 次），
+       一旦收到 compositionstart 就撤掉监听。
+       2026-11-28：以前只盯 10 秒，开机后隔一会儿才点输入框的人就修不到——
+       vv 报的「重启后一段时间内打不了中文」就是这个窗口太短。 */
     const scheduleComposerImeRepair = () => {
       try { refreshComposerIme(); } catch (error) { /* ignore */ }
+      let attempts = 0;
       let done = false;
+      let timer = 0;
+      const stop = () => {
+        if (done) return;
+        done = true;
+        window.removeEventListener('focusin', onFocus, true);
+        window.removeEventListener('compositionstart', stop, true);
+        window.clearTimeout(timer);
+      };
       const onFocus = (event) => {
         if (done) return;
         try {
           const card = composerCardElement();
           if (!event.target || !card || !card.contains(event.target)) return;
         } catch (error) { return; }
-        done = true;
-        window.removeEventListener('focusin', onFocus, true);
+        attempts += 1;
         window.setTimeout(() => { try { refreshComposerIme(); } catch (error) { /* ignore */ } }, 0);
+        if (attempts >= 3) stop();
       };
       window.addEventListener('focusin', onFocus, true);
-      window.setTimeout(() => {
-        if (done) return;
-        done = true;
-        try { window.removeEventListener('focusin', onFocus, true); } catch (error) { /* ignore */ }
-      }, 10000);
+      window.addEventListener('compositionstart', stop, true);
+      /* 兜底：五分钟之后就交给用户自己（多半早就正常了） */
+      timer = window.setTimeout(stop, 5 * 60 * 1000);
     };
     const insertIntoComposer = (text) => {
       const editor = composerEditorElement();
@@ -4114,6 +4234,15 @@ const VV_OPTIONS = [
           "mode": "follow",
           "corner": "tr",
           "margin": 10
+        },
+        "widgets": {
+          "clock": {
+            "timeline": true,
+            "water": "minute"
+          },
+          "status": {
+            "timeline": true
+          }
         }
       },
     };
@@ -5538,6 +5667,8 @@ const VV_OPTIONS = [
       'other/ui': 'hud/ui',
       /* 2.7.1：代码雨页扩成「背景特效」（代码雨 / 流星雨两档），旧页面位置照旧能回来 */
       'grid/rain': 'grid/fx',
+      /* 2.9.1：时钟外观设置并进「组件样式」 */
+      'hud/clock': 'hud/style',
     };
 
     /* ---- 背景编辑窗口大小（2.5.1）------------------------------------------
@@ -6429,6 +6560,10 @@ const VV_OPTIONS = [
           const liveScale = window.__DSH_EXV__.get().ui.scale;
           base.ui = Object.assign({}, base.ui, { scale: liveScale });
         } catch (error) { /* ignore */ }
+        /* 2.9.1：组件外观同理——「HUD → 组件样式」是本机设置，套预设不改变它 */
+        try {
+          base.widgets = themeClone(window.__DSH_EXV__.get().widgets);
+        } catch (error) { /* ignore */ }
         setDraft(base);
         pendingLayoutRef.current = preset.layout || null;
         pendingPrefsRef.current = preset.prefs && typeof preset.prefs === 'object' ? preset.prefs : null;
@@ -6686,6 +6821,7 @@ const VV_OPTIONS = [
         { id: 'vv', label: '主人物' },
         { id: 'hud', label: 'HUD', children: [
           { id: 'hud/interact', label: '组件层' },
+          { id: 'hud/style', label: '组件样式' },
           { id: 'hud/accent', label: '主题色' },
           { id: 'hud/ui', label: '界面比例' },
         ] },
@@ -6760,6 +6896,11 @@ const VV_OPTIONS = [
         if (id === 'hud/ui') return h('svg', common,
           h('path', { d: 'M1.6 1.6h6.4v6.4H1.6z' }),
           h('path', { d: 'M6.2 6.2h4.2v4.2H6.2z' }));
+        /* HUD → 组件样式：框 + 上沿刻度针 + 一道水波（时钟） / 只有框 + 刻度针（通用） */
+        if (id === 'hud/style') return h('svg', common,
+          h('path', { d: 'M1.6 3.6h8.8v6.2H1.6z' }),
+          h('path', { d: 'M6 1.3v2.3' }),
+          h('path', { d: 'M2.7 8.1c.9-1.2 1.8 1.2 2.7 0s1.8 1.2 2.7 0' }));
         if (id === 'accent') return h('svg', common,
           h('circle', { cx: '6', cy: '6', r: '3.3' }),
           h('circle', { cx: '6', cy: '6', r: '1.15', fill: 'currentColor', stroke: 'none' }));
@@ -7238,6 +7379,34 @@ const VV_OPTIONS = [
         /* 2.9.0：全局菜单 —— 独立设置（不进预设、不进草稿）：总开关 / 5~8 / 九宫格摆位 / 功能池。 */
         if (node === 'menu') return h(SuperMenuPane);
 
+        if (node === 'hud/style') {
+          const widgetCfg = draft.widgets || THEME_DEFAULTS.widgets;
+          const clockCfg = widgetCfg.clock || THEME_DEFAULTS.widgets.clock;
+          const statusCfg = widgetCfg.status || THEME_DEFAULTS.widgets.status;
+          return h('div', { className: 'dsh-bg-section' },
+            h('div', { className: 'dsh-bg-hint' }, '每个 HUD 组件的外观各管各的，互不影响。这些都是本机设置，不进预设，改完立刻生效。'),
+            groupTitle('时钟'),
+            liveRow('时间轴', h(Switch, {
+              on: clockCfg.timeline !== false,
+              onChange: (next) => patchLive({ widgets: { clock: { timeline: next } } }),
+            })),
+            h('div', { className: 'dsh-bg-hint' }, '组件上沿一条直尺：每秒一格、每 10 秒一条中刻、每分钟一条长刻，一直在往左滚；中间那条发光的粗刻度和它下面的三角就是「现在」。'),
+            liveRow('水位', h(Segmented, {
+              options: CLOCK_WATER_OPTIONS,
+              value: clockCfg.water,
+              onChange: (id) => patchLive({ widgets: { clock: { water: id } } }),
+            })),
+            h('div', { className: 'dsh-bg-hint' }, '关：不画水。每分钟 / 每小时 / 每天：水位按这个周期从底部往上走，水满时闪一下再回到起点——起点也留着一道能看见的波峰。'),
+            groupTitle('峰谷'),
+            liveRow('时间轴', h(Switch, {
+              on: statusCfg.timeline !== false,
+              onChange: (next) => patchLive({ widgets: { status: { timeline: next } } }),
+            })),
+            h('div', { className: 'dsh-bg-hint' }, '高峰时整张卡会慢慢滚一道很淡的警戒线（只在高峰出现），空闲时没有。'),
+            h('div', { className: 'dsh-bg-hint' }, '余额位数变多时数码管会自动缩一档，卡片宽度基本不涨。'),
+          );
+        }
+
         if (node === 'hud/ui') {
           const currentScale = (draft.ui && draft.ui.scale) || '2k';
           let liveScale = '2k';
@@ -7685,7 +7854,11 @@ const VV_OPTIONS = [
     }
     function dateSnapshot(now) {
       const wall = beijingWall(now);
-      return `${wall.getUTCFullYear()} ${pad2(wall.getUTCMonth() + 1)} ${pad2(wall.getUTCDate())}`;
+      return `${wall.getUTCFullYear()}.${pad2(wall.getUTCMonth() + 1)}.${pad2(wall.getUTCDate())}`;
+    }
+    function weekdayEn(now) {
+      const wall = beijingWall(now);
+      return ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][wall.getUTCDay()] || '';
     }
 
     /* 时间 / 状态读数单独成组件：只有这一小块每秒 tick，
@@ -7702,44 +7875,388 @@ const VV_OPTIONS = [
       }, []);
       return now;
     }
-    function LiveClock({ minimal }) {
-      const now = useNowTick();
-      return h(React.Fragment, null,
-        h(SevenNumber, { text: clockSnapshot(now), currency: false, compact: minimal }),
-        minimal ? null : h(SevenNumber, { text: dateSnapshot(now), currency: false, className: 'dsh-widget-date' }));
+    /* 2.9.1：时钟里那层水。波浪用「遮罩 + 主题色」而不是把颜色烤进 SVG——
+       主题色有 6 张色卡 + 无极调色，烤死颜色换色后会变脏。
+       一块 tile 就是一个完整周期（120px），所以横移一整块就能无缝循环。 */
+    const clockWaveTile = (width, height, amp1, amp2, phase) => {
+      const points = [];
+      const mid = height / 2;
+      for (let x = 0; x <= width; x += 2) {
+        const t = (x / width) * Math.PI * 2;
+        const y = mid + amp1 * Math.sin(t) + amp2 * Math.sin(t * 2 + phase);
+        points.push((x === 0 ? 'M' : 'L') + x + ' ' + y.toFixed(2));
+      }
+      const d = points.join(' ') + ' L' + width + ' ' + height + ' L0 ' + height + ' Z';
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">'
+        + '<path d="' + d + '" fill="#000"/></svg>';
+      return 'url("data:image/svg+xml;utf8,' + encodeURIComponent(svg) + '")';
+    };
+    const CLOCK_WAVE_IMG = [
+      clockWaveTile(120, 10, 2.6, 1.1, 0),
+      clockWaveTile(120, 10, 2.1, 1.5, 1.7),
+      clockWaveTile(120, 10, 1.7, 0.9, 3.4),
+    ];
+    /* 星期字母：直接套 vv 在 EXV.pptx 第一页右半边画的整套 A-Z 单线字母
+       （44×72 格、统一高度 58、每格居中、线宽 4 与七段码同厚）。
+       整套 26 个都留在包里，以后别处要用（PEAK / LIVE 这类角标）直接复用。 */
+    const SEG_LETTER_ORDER = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+    const SEG_LETTER_STROKES = {
+      A: [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 36.0]], [[41.2, 7.0], [41.2, 36.0]], [[2.8, 36.0], [41.2, 36.0]], [[2.8, 36.0], [2.8, 65.0]], [[41.2, 36.0], [41.2, 65.0]]],
+      B: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [31.1, 7.0]], [[2.8, 65.0], [41.2, 65.0]], [[41.2, 36.0], [41.2, 65.0]], [[41.2, 36.0], [2.8, 36.0]], [[31.1, 7.0], [31.1, 36.0]]],
+      C: [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      D: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [22.0, 7.0]], [[2.8, 65.0], [41.2, 65.0]], [[22.0, 7.0], [41.2, 36.0]], [[41.2, 36.0], [41.2, 65.0]]],
+      E: [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 65.0], [41.2, 65.0]], [[2.8, 36.0], [41.2, 36.0]], [[2.8, 7.0], [2.8, 65.0]]],
+      F: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [41.2, 7.0]], [[41.2, 36.0], [2.8, 36.0]]],
+      G: [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 65.0]], [[2.8, 65.0], [41.2, 65.0]], [[41.2, 36.0], [41.2, 65.0]], [[41.2, 36.0], [21.3, 36.0]]],
+      H: [[[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[2.8, 36.0], [41.2, 36.0]]],
+      I: [[[2.8, 7.0], [41.2, 7.0]], [[22.0, 7.0], [22.0, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      J: [[[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 65.0]], [[41.2, 65.0], [22.0, 65.0]], [[2.8, 36.0], [22.0, 65.0]]],
+      K: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 36.0], [41.2, 7.0]], [[2.8, 36.0], [41.2, 65.0]]],
+      L: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      M: [[[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[22.0, 7.0], [22.0, 65.0]], [[2.8, 7.0], [41.2, 7.0]]],
+      N: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [41.2, 65.0]], [[41.2, 7.0], [41.2, 65.0]]],
+      O: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      P: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 36.0], [41.2, 36.0]], [[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 36.0]]],
+      Q: [[[41.2, 7.0], [41.2, 36.0]], [[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [41.2, 7.0]], [[22.0, 65.0], [41.2, 36.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      R: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 36.0]], [[41.2, 36.0], [2.8, 36.0]], [[2.8, 36.0], [41.2, 65.0]]],
+      S: [[[41.2, 7.0], [2.8, 7.0]], [[2.8, 7.0], [2.9, 36.0]], [[2.9, 36.0], [41.2, 36.0]], [[2.8, 65.0], [41.2, 65.0]], [[41.2, 36.0], [41.2, 65.0]], [[41.2, 7.0], [41.2, 19.0]]],
+      T: [[[2.8, 7.0], [41.2, 7.0]], [[22.0, 7.0], [22.0, 65.0]]],
+      U: [[[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      V: [[[2.8, 7.0], [2.8, 36.0]], [[41.2, 7.0], [41.2, 36.0]], [[2.8, 36.0], [22.0, 65.0]], [[41.2, 36.0], [22.0, 65.0]]],
+      W: [[[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[22.0, 7.0], [22.0, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      X: [[[2.8, 7.0], [41.2, 65.0]], [[41.2, 7.0], [2.8, 65.0]]],
+      Y: [[[2.8, 7.0], [2.9, 36.0]], [[41.2, 7.0], [41.2, 36.0]], [[2.9, 36.0], [41.2, 36.0]], [[22.0, 65.0], [22.0, 36.0]]],
+      Z: [[[2.9, 7.0], [41.2, 7.0]], [[41.2, 7.0], [2.9, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+    };
+    const SEG_LETTER_INDEX = SEG_LETTER_ORDER.reduce((map, letter, index) => { map[letter] = index; return map; }, {});
+    const sevenLetterSprite = (() => {
+      let cached;
+      let cachedAccent = null;
+      return () => {
+        if (cached !== undefined && cachedAccent === accentNow) return cached;
+        cachedAccent = accentNow;
+        cached = null;
+        try {
+          const SCALE = 3;
+          const CELL_W = 44;
+          const CELL_H = 72;
+          const canvas = document.createElement('canvas');
+          canvas.width = CELL_W * SEG_LETTER_ORDER.length * SCALE;
+          canvas.height = CELL_H * SCALE;
+          const context = canvas.getContext('2d');
+          if (!context) return cached;
+          context.lineWidth = 4 * SCALE;
+          context.lineCap = 'square';
+          context.lineJoin = 'miter';
+          context.shadowColor = accentRgba(0.9);
+          context.shadowBlur = 3 * SCALE;
+          context.strokeStyle = accentCss();
+          SEG_LETTER_ORDER.forEach((letter, index) => {
+            context.save();
+            context.translate(index * CELL_W * SCALE, 0);
+            (SEG_LETTER_STROKES[letter] || []).forEach((points) => {
+              context.beginPath();
+              points.forEach(([x, y], i) => (i === 0 ? context.moveTo(x * SCALE, y * SCALE) : context.lineTo(x * SCALE, y * SCALE)));
+              context.stroke();
+            });
+            context.restore();
+          });
+          cached = canvas.toDataURL('image/png');
+        } catch (error) {
+          cached = null;
+        }
+        return cached;
+      };
+    })();
+    function SevenLetters({ text, w = 11, h: height = 18 }) {
+      const sprite = sevenLetterSprite();
+      const width = w;
+      const cells = [...String(text)].map((letter, index) => {
+        const cell = SEG_LETTER_INDEX[letter];
+        if (cell === undefined) return null;
+        return h('span', {
+          key: letter + index,
+          className: 'dsh-seg',
+          style: {
+            width: width + 'px',
+            height: height + 'px',
+            backgroundImage: sprite ? 'url(' + sprite + ')' : undefined,
+            backgroundSize: (width * SEG_LETTER_ORDER.length) + 'px ' + height + 'px',
+            backgroundPosition: (-cell * width) + 'px 0',
+            backgroundRepeat: 'no-repeat',
+          },
+        });
+      });
+      return h('div', { className: 'dsh-seven dsh-clock-weekday' }, cells);
     }
-    /* 峰谷状态：完整模式 = 状态 + 下一状态 + 倒计时数字；极简模式只保留峰谷状态本身。 */
+    /* 组件标题：英文用新字母表（LED 笔画），中文保持原字体，字距收紧 */
+    function WidgetTitle({ en, cn }) {
+      return h('div', { className: 'dsh-widget-title dsh-title-led' },
+        h(SevenLetters, { text: en, w: 9, h: 15 }),
+        cn ? h('span', { className: 'dsh-title-cn' }, cn) : null);
+    }
+    /* 直尺：1 秒一格（10px）、10 秒中刻、1 分钟长刻；量程收到 ±10 秒左右。
+       相位每帧按真实时间算（rAF），刻度与钟永远对齐，也不会有「走过就消失」的接缝。 */
+    const CLOCK_TAPE_PX_PER_SEC = 10;
+    /* 水位周期：分钟 / 小时 / 天。起点不是 0：留 7% 让静止时也能看见一道波峰（vv 的要求）。 */
+    const CLOCK_WATER_PERIOD = { minute: 60, hour: 3600, day: 86400 };
+    const CLOCK_WATER_FLOOR = 0.07;
+    const widgetStyleCfg = () => {
+      try {
+        const live = window.__DSH_EXV__.get();
+        return (live && live.widgets) || THEME_DEFAULTS.widgets;
+      } catch (error) { return THEME_DEFAULTS.widgets; }
+    };
+    /* 战术铭牌外壳（2.9.1）：细框 + 四角角标 + 可选的上沿直尺。
+       所有组件共用，时间轴按组件各自开关（component = clock / status / ...）。 */
+    function TacticalShell({ component, base, minimal, editing, data, extra, overlay, timeline: forcedTimeline, children }) {
+      const cfg = widgetStyleCfg();
+      const own = (cfg && cfg[component]) || {};
+      const timeline = forcedTimeline === undefined ? own.timeline !== false : forcedTimeline !== false;
+      const tapeRef = React.useRef(null);
+      React.useEffect(() => {
+        if (!timeline) return undefined;
+        const tape = tapeRef.current;
+        if (!tape) return undefined;
+        let reduce = false;
+        try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (error) { /* ignore */ }
+        let raf = 0;
+        const frame = () => {
+          raf = 0;
+          const wall = beijingWall(new Date());
+          const secOf = wall.getUTCSeconds() + wall.getUTCMilliseconds() / 1000;
+          tape.style.transform = 'translateX(' + (-secOf * CLOCK_TAPE_PX_PER_SEC).toFixed(2) + 'px)';
+          if (!reduce) raf = window.requestAnimationFrame(frame);
+        };
+        frame();
+        return () => { if (raf) window.cancelAnimationFrame(raf); };
+      }, [timeline]);
+      return h('div', {
+        className: 'dsh-clock' + (minimal ? ' dsh-clock-min' : ''),
+        'data-timeline': timeline ? '' : undefined,
+        style: editing ? { visibility: 'hidden' } : undefined,
+      },
+        timeline ? h('div', { className: 'dsh-clock-ruler' },
+          h('div', { className: 'dsh-clock-tape', ref: tapeRef }),
+          h('div', { className: 'dsh-clock-pointer' })) : null,
+        timeline ? h('div', { className: 'dsh-clock-mark' }) : null,
+        h('div', Object.assign({
+          className: 'dsh-widget-balance dsh-clock-plate ' + base + (minimal ? ' ' + base + '-min' : '') + (extra ? ' ' + extra : ''),
+        }, data || {}), children),
+        overlay || null);
+    }
+    function LiveClock({ minimal, editing }) {
+      const now = useNowTick();
+      const cfg = widgetStyleCfg();
+      const clockCfg = (cfg && cfg.clock) || THEME_DEFAULTS.widgets.clock;
+      const waterMode = clockCfg.water || 'off';
+      const period = CLOCK_WATER_PERIOD[waterMode] || 0;
+      const waterRef = React.useRef(null);
+      /* 水位由这条 rAF 驱动：每帧写一次高度，60fps 连续上涨；
+         水满时闪一下，再用 0.42s 落到起点。 */
+      React.useEffect(() => {
+        if (!period) return undefined;
+        const water = waterRef.current;
+        if (!water) return undefined;
+        let reduce = false;
+        try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (error) { /* ignore */ }
+        let raf = 0;
+        let lastCycle = -1;
+        let flashUntil = 0;
+        let dropUntil = 0;
+        const frame = () => {
+          raf = 0;
+          const ms = Date.now();
+          const epoch = ms / 1000;
+          const ratio = (epoch % period) / period;
+          let level = CLOCK_WATER_FLOOR + (1 - CLOCK_WATER_FLOOR) * ratio;
+          const cycle = Math.floor(epoch / period);
+          if (lastCycle >= 0 && cycle !== lastCycle) {
+            /* 刚满一格：从现在这帧开始闪 0.9s，同时 0.42s 内落到起点 */
+            flashUntil = ms + 900;
+            dropUntil = ms + 420;
+            water.setAttribute('data-flash', '');
+          }
+          lastCycle = cycle;
+          if (dropUntil > ms) {
+            const k = (ms - (dropUntil - 420)) / 420;
+            const ease = 1 - (1 - k) * (1 - k);
+            level = 1 - (1 - level) * ease;
+          } else if (flashUntil && ms > flashUntil) {
+            flashUntil = 0;
+            water.removeAttribute('data-flash');
+          }
+          water.style.height = (level * 100).toFixed(2) + '%';
+          if (!reduce) raf = window.requestAnimationFrame(frame);
+        };
+        frame();
+        return () => { if (raf) window.cancelAnimationFrame(raf); };
+      }, [period]);
+      return h(TacticalShell, { component: 'clock', base: 'dsh-widget-clock', minimal, editing, data: { 'data-water': waterMode } },
+        waterMode !== 'off' ? h('div', { className: 'dsh-clock-water', ref: waterRef },
+          h('span', { className: 'dsh-clock-wave', 'data-wave': '1', style: { '--dsh-clock-wave-img': CLOCK_WAVE_IMG[0] } }),
+          h('span', { className: 'dsh-clock-wave', 'data-wave': '2', style: { '--dsh-clock-wave-img': CLOCK_WAVE_IMG[1] } }),
+          h('span', { className: 'dsh-clock-wave', 'data-wave': '3', style: { '--dsh-clock-wave-img': CLOCK_WAVE_IMG[2] } })) : null,
+        h('div', { className: 'dsh-clock-body' },
+          minimal ? null : h(WidgetTitle, { en: 'CLOCK', cn: '时间' }),
+          h(SevenNumber, { text: clockSnapshot(now), currency: false, compact: minimal }),
+          minimal ? null : h('div', { className: 'dsh-clock-date' },
+            h(SevenNumber, { text: dateSnapshot(now), currency: false, className: 'dsh-widget-date', dim: true }),
+            h(SevenLetters, { text: weekdayEn(now), w: 11, h: 18 }))));
+    }
+    /* 峰谷状态：完整模式 = 标题 + 倒计时；极简只留倒计时。
+       2.9.1：同一套战术铭牌外壳；高峰时整张卡滚一道很淡的警戒线（只透一点点）。 */
     function LiveStatus({ editing, mode }) {
       const now = useNowTick();
       const peak = peakSnapshot(now);
       const minimal = mode === 'minimal';
-      return h('div', {
-        className: 'dsh-widget-balance dsh-widget-status' + (minimal ? ' dsh-widget-status-min' : ''),
-        'data-peak': peak.peak ? '1' : '0',
-        'data-mode': minimal ? 'minimal' : 'full',
-        style: editing ? { visibility: 'hidden' } : undefined,
+      return h(TacticalShell, {
+        component: 'status',
+        base: 'dsh-widget-status',
+        minimal,
+        editing,
+        data: { 'data-peak': peak.peak ? '1' : '0', 'data-mode': minimal ? 'minimal' : 'full' },
       },
-        minimal ? null : h('div', { className: 'dsh-widget-title' }, 'STATUS / 状态'),
-        h('div', { className: 'dsh-widget-status-row' },
-          h('span', { className: 'dsh-widget-status-now', 'data-state': peak.peak ? 'peak' : 'off' }, peak.peak ? '高峰' : '空闲'),
-          !peak.peak ? h('span', { className: 'dsh-widget-status-price' }, '半价') : null,
-          minimal ? null : h('span', { className: 'dsh-widget-status-next' }, '下一状态 ' + peak.nextLabel)),
-        minimal ? null : h(SevenNumber, { text: peak.countdown, currency: false }));
+        peak.peak ? h('div', { className: 'dsh-status-hazard' }) : null,
+        h('div', { className: 'dsh-clock-body' },
+          minimal ? null : h(WidgetTitle, { en: 'STATUS', cn: '峰谷状态' }),
+          h(SevenNumber, { text: peak.countdown, currency: false, compact: minimal })));
     }
 
-    /* 余额：数字从最低位开始逐位滚到新值；下降时整块底闪成主题色，
-       停手 1s 后还原。位宽变化（9.99 → 10.00）直接换值，避免观感错乱。
-       2.2：下方一行是本金 / 赠金明细，右边接预测速率；速率为正时右侧挂向下三角；
-       余额上涨（充值/赠金到账）时先挂向上三角，等数码管滚到实际金额再收起。 */
-    function BalanceBody({ text, detail, rateText, rateActive, editing, minimal }) {
+    /* 扣款粒子（2.9.1）：Minecraft 进食那种主题色小方块。扣款时从读数下沿喷出，
+       初速度一律朝下（随机角度只负责左右散开，不向上抛），之后只受重力；
+       不按寿命淡出，一直落到屏幕外才移除。 */
+    function useBalanceParticles(canvasRef, active, shaking) {
+      const particlesRef = React.useRef([]);
+      const rafRef = React.useRef(0);
+      const shakeRef = React.useRef(0);
+      React.useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return undefined;
+        let reduce = false;
+        try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (error) { /* ignore */ }
+        if (reduce) return undefined;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return undefined;
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(1, rect.width);
+        const height = Math.max(1, rect.height);
+        const viewTop = rect.top;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const pixelW = Math.round(w * dpr);
+        const pixelH = Math.round(height * dpr);
+        if (canvas.width !== pixelW || canvas.height !== pixelH) {
+          canvas.width = pixelW;
+          canvas.height = pixelH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const plate = canvas.parentElement ? canvas.parentElement.querySelector('.dsh-clock-plate') : null;
+        const plateH = plate ? plate.getBoundingClientRect().height : Math.min(height, 76);
+        const spawnY = Math.max(12, Math.min(plateH * 0.64, height - 10));
+        const accent = accentRgb(accentCss());
+        let shake = shakeRef.current;
+        if (!active && !shaking && !particlesRef.current.length) {
+          shake = 0;
+          shakeRef.current = 0;
+          if (plate) plate.style.transform = '';
+        }
+        const make = () => {
+          /* 角度取 0.10π–0.90π（canvas 的 y 向下）：sin 恒为正，初始速度不会朝上 */
+          const angle = (0.10 + Math.random() * 0.80) * Math.PI;
+          const speed = 30 + Math.random() * 95;
+          return {
+            x: w * 0.5 + (Math.random() - 0.5) * Math.min(96, w * 0.44),
+            y: spawnY + (Math.random() - 0.5) * 10,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            size: 2 + Math.floor(Math.random() * 5),
+            alpha: 0.5 + Math.random() * 0.5,
+          };
+        };
+        let last = 0;
+        let emit = 0;
+        let interval = 0.18;
+        const frame = (now) => {
+          rafRef.current = 0;
+          if (!last) last = now;
+          const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+          last = now;
+          const list = particlesRef.current;
+          /* 一小口一小口地掉：每 0.16–0.26s 喷 2–5 颗，比匀速水流更像进食 */
+          if (active && list.length < 160) {
+            emit += dt;
+            if (emit >= interval) {
+              emit = 0;
+              interval = 0.16 + Math.random() * 0.10;
+              let count = 2 + Math.floor(Math.random() * 4);
+              count = Math.min(count, 160 - list.length);
+              for (let index = 0; index < count; index += 1) list.push(make());
+            }
+          }
+          ctx.clearRect(0, 0, w, height);
+          for (let index = list.length - 1; index >= 0; index -= 1) {
+            const particle = list[index];
+            particle.vy += 780 * dt;
+            particle.x += particle.vx * dt;
+            particle.y += particle.vy * dt;
+            /* 掉出屏幕底 / 画布底 / 被横向带出画布就移除；不按寿命淡出 */
+            if (viewTop + particle.y > window.innerHeight + 12 || particle.y > height - 2
+              || particle.x < -20 || particle.x > w + 20) {
+              list.splice(index, 1);
+              continue;
+            }
+            ctx.fillStyle = 'rgba(' + accent[0] + ',' + accent[1] + ',' + accent[2] + ',' + particle.alpha.toFixed(3) + ')';
+            ctx.fillRect(Math.round(particle.x), Math.round(particle.y), particle.size, particle.size);
+          }
+          /* 组件抖动：进食时满幅，淡出阶段用更慢的收敛把幅度降下来，不会突然停 */
+          const targetShake = active ? 1 : 0;
+          shake += (targetShake - shake) * Math.min(1, dt * (active ? 10 : 4));
+          if (shake < 0.004) shake = 0;
+          shakeRef.current = shake;
+          if (plate) {
+            if (shake > 0.001) {
+              const t = now / 1000;
+              const sx = (Math.sin(t * 33) + 0.45 * Math.sin(t * 57 + 1.3)) * 1.8 * shake;
+              const sy = (Math.cos(t * 41) + 0.45 * Math.sin(t * 67 + 0.7)) * 1.2 * shake;
+              plate.style.transform = 'translate(' + sx.toFixed(2) + 'px, ' + sy.toFixed(2) + 'px)';
+            } else if (plate.style.transform) {
+              plate.style.transform = '';
+            }
+          }
+          if (active || shaking || list.length || shake > 0.001) rafRef.current = window.requestAnimationFrame(frame);
+        };
+        if (active && !particlesRef.current.length) {
+          for (let index = 0; index < 12; index += 1) particlesRef.current.push(make());
+        }
+        if (active || shaking || particlesRef.current.length || shake > 0.001) {
+          last = 0;
+          rafRef.current = window.requestAnimationFrame(frame);
+        }
+        return () => {
+          if (rafRef.current) {
+            window.cancelAnimationFrame(rafRef.current);
+            rafRef.current = 0;
+          }
+        };
+      }, [active, shaking]);
+    }
+
+    /* 余额：数字从最低位开始逐位滚到新值。扣款时卡片滚一道警戒线，
+       同时从读数下沿掉出主题色方块粒子；充值只更新数值，不触发高亮。
+       2.9.1：本金 / 赠金明细和趋势速率整行删除，卡片只留标题 + 读数。 */
+    function BalanceBody({ text, editing, minimal }) {
       const target = text === null || text === undefined ? '' : String(text);
       const [shown, setShown] = React.useState(target);
       const shownRef = React.useRef(target);
       const timers = React.useRef([]);
       const spendTimer = React.useRef(0);
-      const upTimer = React.useRef(0);
+      const fadeTimer = React.useRef(0);
       const [spending, setSpending] = React.useState(false);
-      const [trendUp, setTrendUp] = React.useState(false);
+      const [fading, setFading] = React.useState(false);
+      const canvasRef = React.useRef(null);
+      /* 进食感只在「1s 保持」阶段继续喷粒子；进入 0.5s 淡出后只让空中的粒子落完 */
+      const eating = spending && !fading;
+      useBalanceParticles(canvasRef, eating, spending);
       React.useEffect(() => {
         const current = shownRef.current;
         if (!target || target === current) {
@@ -7750,11 +8267,11 @@ const VV_OPTIONS = [
         timers.current.forEach((id) => window.clearTimeout(id));
         timers.current = [];
         window.clearTimeout(spendTimer.current);
+        window.clearTimeout(fadeTimer.current);
         const oldValue = Number(current);
         const newValue = Number(target);
         const hasOld = current !== '' && Number.isFinite(oldValue);
         const decreasing = hasOld && Number.isFinite(newValue) && newValue < oldValue;
-        const increasing = hasOld && Number.isFinite(newValue) && newValue > oldValue;
         let changed = 0;
         for (let index = 0; index < target.length; index += 1) {
           if (current[index] !== target[index]) changed += 1;
@@ -7779,48 +8296,53 @@ const VV_OPTIONS = [
         }
         if (decreasing) {
           setSpending(true);
+          setFading(false);
+          /* 滚动结束后再保持 1s，最后 0.5s 淡出；这 1.5s 内又来一次扣款就整个重置 */
           const rollMs = rollable ? 80 + Math.max(0, changed - 1) * 80 + 140 : 0;
-          spendTimer.current = window.setTimeout(() => setSpending(false), rollMs + 1000);
+          fadeTimer.current = window.setTimeout(() => setFading(true), rollMs + 1000);
+          spendTimer.current = window.setTimeout(() => {
+            setSpending(false);
+            setFading(false);
+          }, rollMs + 1500);
         } else {
           setSpending(false);
-        }
-        if (increasing) {
-          /* 到账：向上三角一直挂到数码管滚完为止 */
-          window.clearTimeout(upTimer.current);
-          setTrendUp(true);
-          const rollMs = rollable ? 80 + Math.max(0, changed - 1) * 80 + 200 : 600;
-          upTimer.current = window.setTimeout(() => setTrendUp(false), rollMs);
-        } else if (decreasing) {
-          window.clearTimeout(upTimer.current);
-          setTrendUp(false);
+          setFading(false);
         }
         return undefined;
       }, [target]);
       React.useEffect(() => () => {
         timers.current.forEach((id) => window.clearTimeout(id));
         window.clearTimeout(spendTimer.current);
-        window.clearTimeout(upTimer.current);
+        window.clearTimeout(fadeTimer.current);
       }, []);
-      const showArrow = trendUp || rateActive;
-      return h('div', {
-        className: 'dsh-widget-balance' + (minimal ? ' dsh-widget-balance-min' : '') + (spending ? ' is-spending' : ''),
-        style: editing ? { visibility: 'hidden' } : undefined,
+      /* 2.9.1：位数多的时候自动缩一档数码管，卡片宽度基本不涨（1000.00 以内保持原样） */
+      const baseSize = minimal ? [16, 26] : [22, 36];
+      const shownLen = String(shown || '').length;
+      const fit = shownLen <= 7 ? 1 : Math.max(0.55, 7 / shownLen);
+      const digitSize = fit < 1
+        ? [Math.max(10, Math.round(baseSize[0] * fit)), Math.max(16, Math.round(baseSize[1] * fit))]
+        : null;
+      return h(TacticalShell, {
+        component: 'balance',
+        base: 'dsh-widget-balance',
+        minimal,
+        editing,
+        /* 余额不做时间轴（vv 2026-11-28：卡片本来就宽，再加直尺太挤） */
+        timeline: false,
+        extra: 'dsh-balance',
+        /* 填充只跟「进食」1s 阶段；进入淡出后撤掉，靠 data-fading 上的 0.5s transition 淡回常态 */
+        data: spending ? Object.assign(
+          eating ? { 'data-spending': '1' } : {},
+          fading ? { 'data-fading': '1' } : {}
+        ) : undefined,
+        overlay: h('canvas', { ref: canvasRef, className: 'dsh-balance-particles', 'aria-hidden': 'true' }),
       },
-        minimal ? null : h('div', { className: 'dsh-widget-title' }, 'BALANCE / 余额'),
-        shown === '' ? h('div', { className: 'dsh-widget-value' }, '--') : h(SevenNumber, { text: shown, compact: minimal }),
-        minimal || !Array.isArray(detail) || !detail.length
-          ? null
-          : h('div', { className: 'dsh-widget-detail' },
-            detail.map((entry) => h('span', { key: entry.label },
-              entry.label + ' ',
-              h('b', null, entry.value))),
-            rateText
-              ? h('span', { className: 'dsh-widget-trend', 'data-up': trendUp ? '1' : '0' },
-                rateText,
-                showArrow
-                  ? h('span', { className: 'dsh-widget-arrow', 'data-dir': trendUp ? 'up' : 'down' })
-                  : null)
-              : null));
+        spending ? h('div', { className: 'dsh-status-hazard', 'data-fading': fading ? '1' : undefined }) : null,
+        h('div', { className: 'dsh-clock-body' },
+          minimal ? null : h(WidgetTitle, { en: 'BALANCE', cn: '余额' }),
+          shown === ''
+            ? h('div', { className: 'dsh-widget-value' }, '--')
+            : h(SevenNumber, { text: shown, compact: minimal, size: digitSize })));
     }
 
     /* ---- 内置记事本 / 待办组件 -----------------------------------------
@@ -9134,14 +9656,13 @@ const VV_OPTIONS = [
     };
     /* 「自定义」：一键把这段提示词塞进剪贴板。使用者在新会话里粘上去，
        那边的 AI 没有任何交接文档，全靠这段字自己找锚点、按规范加功能。 */
-    const SUPER_CUSTOM_PROMPT = String.raw`你是 DeepSeek Harness（DSH）的编码助手。用户装了 DSH EXV Theme 2.9.0 主题包，想给它的「超级全局菜单」新增一个功能。你手上没有任何交接文档，下面是你需要的全部背景，按它做即可，不要从头翻整个项目。
+    const SUPER_CUSTOM_PROMPT = String.raw`你是 DeepSeek Harness（DSH）的编码助手。用户装了 DSH EXV Theme主题包，想给它的「超级全局菜单」新增一个功能。你手上没有任何交接文档，下面是你需要的全部背景，按它做即可，不要从头翻整个项目。
 
 【主题包在哪】
 - 界面代码全在单文件：%USERPROFILE%\.dsh\plugins\cyan-theme\client.js（约 2.7MB，DSH 直接读它，改完用户按 Ctrl+R 生效）
 - 需要「本机能力」（打开文件夹、执行系统命令）时才改宿主半边：%USERPROFILE%\.dsh\plugins\cyan-theme\index.js（改完必须完全退出 DSH 再打开）
-- 不要动 C:\Github_Local 下的仓库，不要发 npm，不要改版本号。
 
-【超级菜单现状（2.9.0 已完工）】
+【超级菜单现状】
 右键在界面空白处按住 0.5 秒呼出：中间一个焦点框，四周 8 个「母格」。
 母格分两种：
 - 动作型：点一下直接执行（桌面模式 / 计划 / 目标 / 查询用量 / 充值 / 下载日志 / 自定义）
@@ -9181,12 +9702,12 @@ const VV_OPTIONS = [
 - 用户可见文案用中文
 - 改完必须 node --check 那个 client.js（用 DSH 自带 runtime 里的 node）
 - 需要本机能力时：在 index.js 里用 ctx.webServer.register({ kind: 'exact', path: '/dsh-exv-xxx', handler }) 加本地路由，客户端 fetch 调用；路由必须校验输入（绝对路径 / 存在 / 长度），绝不要拼接或执行任意 shell 字符串
-- 如果机器上存在 C:\DSH Workload\_work，可以顺手跑这几个回归：_check-supermenu-coverage.cjs（池子里每个功能都要能解析出母格）、_check-super-hover.cjs、_check-supermenu-store.cjs、_tool\stability-check.cjs
+- 用户如果使用的是Desktop桌面端,无法直接Ctrl+R(一般都是立即生效),可以提议直接重启DSH.
 
 【交付时告诉用户】
-按 Ctrl+R 生效（改了 index.js 要完全退出 DSH 再打开）；然后到 背景编辑 → 全局菜单，把新功能拖进九宫格试。
+检查效果（改了 index.js 要完全退出 DSH 再打开）；然后到 背景编辑 → 全局菜单，把新功能拖进九宫格试。
 
-现在请先向用户确认三件事（一次问完）：功能叫什么名字、点下去要发生什么、有没有需要用户自己配置的内容。确认后按形态 A 或 B 实现。`;
+现在请先向用户确认三件事（一次问完）：功能叫什么名字、点下去要发生什么、有没有需要用户自己配置的内容。确认后按形态 A 或 B 实现。假设用户为实际使用者而不是开发者。`;
     const superCopyCustomPrompt = () => {
       /* 复制本身看不见结果，所以成败都用提示条回一句；失败时把原因说清楚 */
       writeClipboard(SUPER_CUSTOM_PROMPT).then((ok) => {
@@ -10298,8 +10819,6 @@ const VV_OPTIONS = [
       const positionsRef = React.useRef(positions);
       positionsRef.current = positions;
       const [wallet, setWallet] = React.useState(null);
-      const [burnRate, setBurnRate] = React.useState(0);
-      const walletSamplesRef = React.useRef([]);
       const [balanceError, setBalanceError] = React.useState(null);
       const [hiddenWidgets, setHiddenWidgets] = React.useState(() => {
         try {
@@ -11269,35 +11788,15 @@ const VV_OPTIONS = [
             const bonusWallets = result.value.bonusWallets || [];
             const walletEntry = wallets.find((item) => item.currency === 'CNY') || wallets[0];
             if (walletEntry) {
+              /* 2.9.1：只保留总额（仍含赠金，只是不再拆开展示）；
+                 本金 / 赠金明细与消耗速率的采样逻辑整段删除 */
               const rechargeValue = Number(walletEntry.balance);
               const bonusEntry = bonusWallets.find((item) => item.currency === walletEntry.currency);
               const bonusValue = bonusEntry ? Number(bonusEntry.balance) : 0;
-              const recharge = Number.isFinite(rechargeValue) ? rechargeValue : 0;
-              const bonus = Number.isFinite(bonusValue) ? bonusValue : 0;
-              const total = recharge + bonus;
-              setWallet({ currency: walletEntry.currency, recharge, bonus, total });
+              const total = (Number.isFinite(rechargeValue) ? rechargeValue : 0)
+                + (Number.isFinite(bonusValue) ? bonusValue : 0);
+              setWallet({ total });
               setBalanceError(null);
-              /* 速率样本：每次成功轮询记一个总余额；只保留最近 45 秒，最多 30 个。
-                 取最近一次“确实下降了”的样本对，跨度不足 3 秒（连续补拉）就跳过。 */
-              const samples = walletSamplesRef.current;
-              const now = Date.now();
-              /* 最小化 / 长时间没轮询：旧样本作废，避免拿十几分钟前的余额算速率 */
-              if (samples.length && now - samples[samples.length - 1].t > 60000) samples.length = 0;
-              samples.push({ t: now, total });
-              while (samples.length > 30) samples.shift();
-              while (samples.length > 2 && samples[0].t < now - 45000) samples.shift();
-              let rate = 0;
-              const last = samples[samples.length - 1];
-              for (let index = samples.length - 2; index >= 0; index -= 1) {
-                const base = samples[index];
-                const seconds = (last.t - base.t) / 1000;
-                if (seconds < 3) continue;
-                if (base.total > last.total) {
-                  rate = (base.total - last.total) / seconds;
-                  break;
-                }
-              }
-              setBurnRate(rate);
             }
           }).catch(() => {
             if (alive) setBalanceError('network');
@@ -11527,6 +12026,67 @@ const VV_OPTIONS = [
         };
       }, [editing, viewport.w, viewport.h]);
 
+      /* 展开态的记事本也允许拖右下角 L 调整大小；编辑态仍走上面的统一 handler。
+         最小化时把手不渲染，这里也不会挂监听。 */
+      React.useEffect(() => {
+        if (editing || npMinimized) return undefined;
+        let drag = null;
+        let frame = 0;
+        let pending = null;
+        const onMove = (event) => {
+          if (!drag) return;
+          const w = Math.max(NP_MIN_W, Math.min(NP_MAX_W, drag.w + event.clientX - drag.px));
+          const h = Math.max(NP_MIN_H, Math.min(NP_MAX_H, drag.h + event.clientY - drag.py));
+          pending = { w: Math.round(w), h: Math.round(h) };
+          if (frame) return;
+          frame = window.requestAnimationFrame(() => {
+            frame = 0;
+            const next = pending;
+            pending = null;
+            if (next) setNpSize({ w: next.w, h: next.h });
+          });
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
+          const final = pending;
+          pending = null;
+          if (final) {
+            setNpSize({ w: final.w, h: final.h });
+            try { window.localStorage.setItem(NP_SIZE_KEY, JSON.stringify(final)); } catch (error) { /* ignore */ }
+          } else {
+            try { window.localStorage.setItem(NP_SIZE_KEY, JSON.stringify(npSizeRef.current)); } catch (error) { /* ignore */ }
+          }
+          setNpAnim('idle');
+          drag = null;
+        };
+        const onDown = (event) => {
+          if (event.button !== 0) return;
+          const target = event.target;
+          if (!target || typeof target.closest !== 'function') return;
+          if (!target.closest('[data-np-resize]')) return;
+          const widget = target.closest('.dsh-widget');
+          if (!widget || widget.getAttribute('data-widget-id') !== 'notepad') return;
+          event.preventDefault();
+          const rect = widget.getBoundingClientRect();
+          drag = { px: event.clientX, py: event.clientY, w: rect.width, h: rect.height };
+          setNpAnim('resizing');
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+        };
+        document.addEventListener('pointerdown', onDown);
+        return () => {
+          document.removeEventListener('pointerdown', onDown);
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (frame) window.cancelAnimationFrame(frame);
+        };
+      }, [editing, npMinimized]);
+
       React.useEffect(() => {
         if (!editing) {
           delete window.__dshWidgetRects;
@@ -11551,15 +12111,6 @@ const VV_OPTIONS = [
       }, [editing]);
 
       const balanceText = wallet ? formatBalance(wallet.total) : null;
-      const balanceDetail = wallet
-        ? [
-          { label: '本金', value: wallet.recharge.toFixed(2) },
-          ...(wallet.bonus > 0 ? [{ label: '赠金', value: wallet.bonus.toFixed(2) }] : []),
-        ]
-        : null;
-      const burnRateText = wallet ? formatBurnRate(burnRate) : '';
-      /* 只有真的显示成非 -0.00 的速率才挂向下三角，和数字保持一致 */
-      const burnRateActive = burnRateText !== '' && burnRateText !== '0.00/s';
       const TOOL_H = 102;
       /* Keep clear of the window scrollbar: 8px overlapped the thumb's lane. */
       const TOOL_EDGE = 20;
@@ -11793,6 +12344,7 @@ const VV_OPTIONS = [
             style: {
               left: `${npX}px`,
               top: `${npY}px`,
+              bottom: 'auto',
               width: `${size.w}px`,
               height: `${npMinimized ? NP_BAR_H : size.h}px`,
               /* 折叠/展开才做高度过渡；组件编辑里拖拽改大小时不要，否则跟不上指针 */
@@ -11819,7 +12371,7 @@ const VV_OPTIONS = [
               h('svg', { viewBox: '0 0 12 12', 'aria-hidden': 'true' },
                 h('path', { d: 'M9.4 4.3A3.9 3.9 0 1 0 9.8 6.8', fill: 'none', stroke: 'currentColor', strokeWidth: '1.3' }),
                 h('path', { d: 'M9.7 1.7V4.5H6.9', fill: 'none', stroke: 'currentColor', strokeWidth: '1.3' }))) : null,
-            editing && !npMinimized
+            !npMinimized
               ? h('div', { className: 'dsh-np-resize', 'data-np-resize': '', title: '拖动调整大小' })
               : null
           );
@@ -11895,7 +12447,9 @@ const VV_OPTIONS = [
             style: slotStyle,
             title: slotLabel,
           },
-            h('div', { className: 'dsh-clip-head' }, 'CLIP ' + (slotIndex + 1)),
+            h('div', { className: 'dsh-clip-head' },
+              h(SevenLetters, { text: 'CLIP', w: 9, h: 15 }),
+              h(SevenDigit, { value: String(slotIndex + 1), size: [9, 15], dim: true })),
             hasContent ? h('div', {
               className: 'dsh-clip-body',
               'data-kind': slot.kind,
@@ -11945,17 +12499,12 @@ const VV_OPTIONS = [
         const body = item.id === 'balance'
           ? h(BalanceBody, {
             text: balanceText,
-            detail: balanceDetail,
-            rateText: burnRateText,
-            rateActive: burnRateActive,
             editing,
             minimal,
           })
           : item.id === 'status'
             ? h(LiveStatus, { editing, mode: widgetModes.status || 'full' })
-            : h('div', { className: 'dsh-widget-balance dsh-widget-clock' + (minimal ? ' dsh-widget-clock-min' : ''), style: editing ? { visibility: 'hidden' } : undefined },
-                minimal ? null : h('div', { className: 'dsh-widget-title' }, 'CLOCK / 时间'),
-                h(LiveClock, { minimal }));
+            : h(LiveClock, { minimal, editing });
         const widgetScale = widgetScales[item.id] || 1;
         return h('div', {
           key: item.id,

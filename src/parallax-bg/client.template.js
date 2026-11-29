@@ -118,6 +118,12 @@ const THEME_DEFAULTS = {
       },
       /* 2.7.1：三小只（输入框旁的工具按钮）：大小、跟随/固定两种模式、固定时的角落与边距 */
       tools: { size: 100, mode: 'follow', corner: 'tr', margin: 10 },
+      /* 2.9.1：组件外观。每个组件各存一份，互不影响；和界面比例一样属于本机设置，
+         不进预设，在「HUD → 组件样式」里改，即时生效。 */
+      widgets: {
+        clock: { timeline: true, water: 'minute' },
+        status: { timeline: true },
+      },
     };
     const THEME_ENUMS = {
       'ui.scale': ['1k', '2k', '4k'],
@@ -136,6 +142,8 @@ const THEME_DEFAULTS = {
       'rain.charMode': ['binary', 'zero', 'phosphor'],
       'rain.headGlow': ['glow', 'none', 'streak'],
       'pointer.ripple.mode': ['2d', '3d'],
+      /* 2.9.1：组件外观（时钟水位） */
+      'widgets.clock.water': ['off', 'minute', 'hour', 'day'],
     };
     const themeClone = (value) => JSON.parse(JSON.stringify(value));
     const themeGroup = (source, name) => (source && typeof source === 'object' && source[name] && typeof source[name] === 'object' ? source[name] : {});
@@ -367,6 +375,29 @@ const THEME_DEFAULTS = {
         out.logos.breathing.enabled = false;
         out.vv.breathing.enabled = false;
       }
+      /* 2.9.1：组件外观，每个组件一份（时间轴 / 时钟水位）。
+         开发期的旧写法照读：clock.{water,timeline} 和全局 widgets.timeline 都兜住。 */
+      const widgetsCfg = themeGroup(raw, 'widgets');
+      const legacyClockCfg = themeGroup(raw, 'clock');
+      const accentWater = themeOneOf('widgets.clock.water',
+        themeGroup(widgetsCfg, 'clock').water !== undefined
+          ? themeGroup(widgetsCfg, 'clock').water
+          : (legacyClockCfg.water !== undefined ? legacyClockCfg.water : widgetsCfg.clockWater),
+        THEME_DEFAULTS.widgets.clock.water);
+      const globalTimeline = widgetsCfg.timeline;
+      const pickTimeline = (own, legacy) => {
+        const value = own !== undefined ? own : (legacy !== undefined ? legacy : globalTimeline);
+        return value !== false;
+      };
+      out.widgets = {
+        clock: {
+          timeline: pickTimeline(themeGroup(widgetsCfg, 'clock').timeline, legacyClockCfg.timeline),
+          water: accentWater,
+        },
+        status: {
+          timeline: pickTimeline(themeGroup(widgetsCfg, 'status').timeline, undefined),
+        },
+      };
       return out;
     };
     const themeCreateStore = () => {
