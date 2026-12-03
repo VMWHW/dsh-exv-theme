@@ -284,7 +284,8 @@ const THEME_DEFAULTS = {
         grid: { enabled: true, strength: 100 },
         logos: { enabled: true, strength: 100 },
         vv: { enabled: true, strength: 100 },
-        widget: { enabled: true, strength: 100 },
+        /* 3.0：组件层的位移呼吸从 LOGO 层拆出来，自己一份（以前是借 logos.breathing） */
+        widget: { enabled: true, strength: 100, breathing: { enabled: true, amplitude: 12 } },
       },
       /* 2.7.1：三小只（输入框旁的工具按钮）：大小、跟随/固定两种模式、固定时的角落与边距 */
       tools: { size: 100, mode: 'follow', corner: 'tr', margin: 10 },
@@ -543,19 +544,22 @@ const THEME_DEFAULTS = {
       /* 2.7.1：每层一份「鼠标视差」开关 + 强度（百分比，100 = 该层的原始位移）
          2.8.1：组件层和 LOGO 层用同一套数值（基准 18px、0–200%），位移量完全一致。 */
       const parallax = themeGroup(raw, 'parallax');
-      const parallaxLayer = (name) => {
+      const parallaxLayer = (name, withBreathing) => {
         const source = parallax[name] && typeof parallax[name] === 'object' ? parallax[name] : {};
-        return {
+        const layer = {
           enabled: source.enabled !== false,
           strength: Math.round(themeNumber(source.strength, 0, 200, 100)),
         };
+        /* 3.0：只有组件层多一份位移呼吸；老配置 / 老预设没有这个键时按「开、12」补上 */
+        if (withBreathing) layer.breathing = breathing(source.breathing);
+        return layer;
       };
       out.parallax = {
         bg: parallaxLayer('bg'),
         grid: parallaxLayer('grid'),
         logos: parallaxLayer('logos'),
         vv: parallaxLayer('vv'),
-        widget: parallaxLayer('widget'),
+        widget: parallaxLayer('widget', true),
       };
       /* 2.7.1：三小只：大小 60–160%，跟随输入框或固定到某个角落（边距是基准值，按窗口短边百分比换算） */
       const tools = themeGroup(raw, 'tools');
@@ -2904,14 +2908,120 @@ const VV_OPTIONS = [
       '.dsh-menu-glitch { transform-box: fill-box; transform-origin: center; animation: dsh-menu-glitch 1.6s linear infinite; }',
       '@keyframes dsh-menu-glitch { 0%, 82% { transform: none; opacity: 1; } 83.5% { transform: translate(-0.9px, 0.35px) skewX(-11deg); opacity: 0.7; } 85% { transform: translate(1px, -0.3px) skewX(9deg); opacity: 1; } 86.5% { transform: translate(-0.5px, 0) skewX(-3deg); opacity: 0.85; } 88%, 100% { transform: none; opacity: 1; } }',
       /* 树的第 7 个根换成「增强包选择框上面那颗独立按钮」：图标收在按钮里，
-         悬停或打开这一页时快速滑出；打开时按钮整块青底 + 反色字（和树里常规选中一致）。 */
-      '.dsh-menu-entry { display: flex; align-items: center; flex: none; height: 34px; margin: 0 8px 8px; padding: 0 10px; box-sizing: border-box; border: 1px solid rgba(var(--dsh-accent-rgb), 0.55); color: rgba(var(--dsh-accent-text-rgb), 0.72); font-size: 12px; letter-spacing: 0.18em; cursor: pointer; user-select: none; overflow: hidden; transition: background .14s ease, color .14s ease, border-color .14s ease; }',
-      '.dsh-menu-entry:hover { background: rgba(var(--dsh-accent-rgb), 0.10); color: var(--dsh-accent-text); }',
-      '.dsh-menu-entry[data-active] { background: var(--dsh-accent); border-color: var(--dsh-accent-text); color: var(--dsh-accent-ink) !important; }',
-      '.dsh-menu-entry-icon { display: flex; align-items: center; justify-content: center; width: 0; opacity: 0; transform: translateX(-14px); overflow: hidden; transition: width .18s cubic-bezier(.22, .8, .24, 1), opacity .12s linear, transform .18s cubic-bezier(.22, .8, .24, 1); }',
-      '.dsh-menu-entry:hover .dsh-menu-entry-icon, .dsh-menu-entry[data-active] .dsh-menu-entry-icon { width: 30px; opacity: 1; transform: none; }',
+         悬停或打开这一页时快速滑出；打开时整块主题色底 + 反色字（和树里常规选中一致）。
+         3.0（第31棒 2026-12-02）：去掉边框，改成实心半透明主题色底；左侧一条不透明主题色竖线，
+         悬停时竖线用动画拉伸铺满整块（取代原来直接填充的高亮）；外面再套一圈放大一档的半透明线框，
+         线框跟随指针做小幅位移 + 微转角（--mg-x / --mg-y ∈ [-0.5, 0.5]），模拟 3D 分层。 */
+      '.dsh-menu-entry-wrap { position: relative; flex: none; margin: 0 8px 10px; padding: 11px; perspective: 420px; }',
+      '.dsh-menu-entry-frame { position: absolute; inset: 0; pointer-events: none; border: 1px solid rgba(var(--dsh-accent-rgb), 0.30); transform: translate3d(calc(var(--mg-x, 0) * 12px), calc(var(--mg-y, 0) * 9px), 0); transition: transform .2s cubic-bezier(.22, .8, .24, 1), border-color .16s ease; }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry-frame { border-color: rgba(var(--dsh-accent-rgb), 0.52); }',
+      '.dsh-menu-entry { position: relative; display: flex; align-items: center; height: 42px; padding: 0 9px; box-sizing: border-box; background: rgba(var(--dsh-accent-rgb), 0.12); color: rgba(var(--dsh-accent-text-rgb), 0.78); font-size: 14px; letter-spacing: 0.14em; cursor: pointer; user-select: none; overflow: hidden; transform: rotateY(calc(var(--mg-x, 0) * 16deg)) rotateX(calc(var(--mg-y, 0) * -16deg)); transition: color .16s ease .04s, background .16s ease, transform .2s cubic-bezier(.22, .8, .24, 1); }',
+      '.dsh-menu-entry-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dsh-accent); transition: width .32s cubic-bezier(.22, .8, .24, 1); }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry-bar, .dsh-menu-entry[data-active] .dsh-menu-entry-bar { width: 100%; }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry { color: var(--dsh-accent-ink); }',
+      '.dsh-menu-entry[data-active] { background: var(--dsh-accent); color: var(--dsh-accent-ink) !important; }',
+      /* 全局悬停规则（高对比实心填充，约 0,4,0 + !important）会把这颗入口的底色顶成实心，
+         那样竖线拉伸就看不见了。这颗按钮的高亮改由竖线动画负责，所以在这里按主题一贯的
+         叠属性办法把底色与文字色接管回来；悬停时文字仍是暗色（竖线扫过来之后就是实心底）。 */
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry[role="button"][role="button"] { background-color: rgba(var(--dsh-accent-rgb), 0.12) !important; }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry[data-active][role="button"][role="button"] { background-color: var(--dsh-accent) !important; }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry-icon, .dsh-menu-entry-wrap:hover .dsh-menu-entry-label { color: var(--dsh-accent-ink); }',
+      '.dsh-menu-entry-icon, .dsh-menu-entry-label { position: relative; z-index: 1; }',
+      '.dsh-menu-entry-icon { display: flex; align-items: center; justify-content: center; width: 0; opacity: 0; transform: translateX(-16px); overflow: hidden; transition: width .2s cubic-bezier(.22, .8, .24, 1), opacity .12s linear, transform .2s cubic-bezier(.22, .8, .24, 1); }',
+      '.dsh-menu-entry-wrap:hover .dsh-menu-entry-icon, .dsh-menu-entry[data-active] .dsh-menu-entry-icon { width: 28px; opacity: 1; transform: none; }',
       '.dsh-menu-entry-icon svg { display: block; }',
       '.dsh-menu-entry-label { flex: 1 1 auto; white-space: nowrap; }',
+      /* ---------------- 3.0 新手引导（第31棒 2026-12-02） ----------------
+         蒙版不再用超大 box-shadow：视觉增强包会给 body 子节点挂整页滤镜，超大阴影会被滤掉。
+         现在改成四块方板围着「洞」铺（左/右板整高、上/下板只盖洞宽），板与板严丝合缝；
+         洞的位置由 rAF 平滑追随靶，四块板每帧贴上去。洞的四边再各拉一条淡 1px 十字线，
+         离边框留 EXV_GUIDE_LINE_GAP，不接上框。整个宿主 pointer-events:none —— 使用者能
+         直接点被框住的真控件，只有卡片本身收事件。 */
+      '.dsh-guide { position: fixed; inset: 0; z-index: 2147482999; pointer-events: none; }',
+      '.dsh-guide-dim { position: absolute; background: rgba(2, 5, 8, 0.6); pointer-events: none; transition: opacity .2s ease; }',
+      '.dsh-guide[data-fade] .dsh-guide-dim { opacity: 0; }',
+      '.dsh-guide-hole { position: absolute; box-sizing: border-box; pointer-events: none; }',
+      '.dsh-guide-mark { position: absolute; width: 14px; height: 14px; border: 2px solid var(--dsh-accent); opacity: 0; transition: opacity .26s ease; }',
+      '.dsh-guide[data-spot] .dsh-guide-mark { opacity: 1; }',
+      '.dsh-guide-mark[data-c="tl"] { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }',
+      '.dsh-guide-mark[data-c="tr"] { right: -1px; top: -1px; border-left: 0; border-bottom: 0; }',
+      '.dsh-guide-mark[data-c="bl"] { left: -1px; bottom: -1px; border-right: 0; border-top: 0; }',
+      '.dsh-guide-mark[data-c="br"] { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }',
+      '.dsh-guide-line { position: absolute; background: rgba(var(--dsh-accent-rgb), 0.26); pointer-events: none; opacity: 0; transition: opacity .26s ease; }',
+      '.dsh-guide[data-spot] .dsh-guide-line { opacity: 1; }',
+      /* 铭牌样式：1px 细框 + 四角 L 角标 + 顶部一条渐隐横线（和 HUD 铭牌同一套语言） */
+      '.dsh-guide-card { position: absolute; box-sizing: border-box; width: 392px; padding: 17px 20px 15px; background: rgba(3, 6, 9, 0.96); border: 1px solid rgba(var(--dsh-accent-rgb), 0.45); color: var(--dsh-accent-text); pointer-events: auto; box-shadow: 0 0 42px rgba(0, 0, 0, 0.66), inset 0 0 28px rgba(var(--dsh-accent-rgb), 0.05); animation: dsh-guide-in .22s cubic-bezier(.22, .8, .24, 1) both; }',
+      '.dsh-guide-cmark { position: absolute; width: 16px; height: 16px; border: 2px solid var(--dsh-accent); opacity: 0.85; pointer-events: none; }',
+      '.dsh-guide-cmark[data-c="tl"] { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }',
+      '.dsh-guide-cmark[data-c="tr"] { right: -1px; top: -1px; border-left: 0; border-bottom: 0; }',
+      '.dsh-guide-cmark[data-c="bl"] { left: -1px; bottom: -1px; border-right: 0; border-top: 0; }',
+      '.dsh-guide-cmark[data-c="br"] { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }',
+      '@keyframes dsh-guide-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }',
+      '.dsh-guide-head { display: flex; align-items: center; gap: 12px; margin-bottom: 13px; }',
+      '.dsh-guide-rule { flex: 1 1 auto; height: 1px; background: linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0.30), rgba(var(--dsh-accent-rgb), 0)); }',
+      '.dsh-guide-led-guide { display: flex; align-items: center; gap: 3px; margin-bottom: 12px; opacity: 0.92; }',
+      '.dsh-guide-eyebrow { display: flex; align-items: center; gap: 8px; color: rgba(var(--dsh-accent-text-rgb), 0.7); font-size: 11px; letter-spacing: 0.2em; white-space: nowrap; }',
+      '.dsh-guide-eyebrow-center { justify-content: center; }',
+      '.dsh-guide-led { display: flex; align-items: center; gap: 3px; }',
+      '.dsh-guide-led .dsh-seven { gap: 2px; opacity: 1; }',
+      '.dsh-guide-led-sep { padding: 0 2px; letter-spacing: 0; opacity: 0.6; font-size: 13px; }',
+      '.dsh-guide-title { font-size: 17px; line-height: 1.6; letter-spacing: 0.08em; color: var(--dsh-accent-text); }',
+      '.dsh-guide-title-final { font-size: 14px; line-height: 1.95; letter-spacing: 0.04em; }',
+      '.dsh-guide-body { margin-top: 10px; font-size: 14px; line-height: 1.9; letter-spacing: 0.02em; color: rgba(var(--dsh-accent-text-rgb), 0.8); }',
+      '.dsh-guide-body-sub { margin-top: 8px; padding-left: 10px; border-left: 1px solid rgba(var(--dsh-accent-rgb), 0.35); color: rgba(var(--dsh-accent-text-rgb), 0.62); }',
+      '.dsh-guide-hint { margin-top: 13px; padding: 9px 12px; border-left: 2px solid var(--dsh-accent); background: rgba(var(--dsh-accent-rgb), 0.07); font-size: 14px; line-height: 1.75; letter-spacing: 0.02em; color: var(--dsh-accent-text); }',
+      '.dsh-guide-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }',
+      '.dsh-guide-foot-note { margin-top: 16px; font-size: 12px; line-height: 1.75; letter-spacing: 0.04em; color: rgba(var(--dsh-accent-text-rgb), 0.48); }',
+      '.dsh-guide-note { font-size: 12px; letter-spacing: 0.04em; color: rgba(var(--dsh-accent-text-rgb), 0.48); }',
+      '.dsh-guide-actions { display: flex; align-items: center; gap: 9px; }',
+      /* 按钮统一成「全局菜单入口那颗按钮」的样子：半透明实心底 + 左侧一条不透明竖线，
+         悬停时竖线拉伸铺满；不带 3D 和位移。 */
+      '.dsh-guide-btn { position: relative; overflow: hidden; min-height: 36px; padding: 0 16px; box-sizing: border-box; border: 0; background: rgba(var(--dsh-accent-rgb), 0.12); color: var(--dsh-accent-text); font: inherit; font-size: 13.5px; letter-spacing: 0.14em; cursor: pointer; transition: color .16s ease; }',
+      '.dsh-guide-btn[data-primary] { background: rgba(var(--dsh-accent-rgb), 0.2); }',
+      '.dsh-guide-btn::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dsh-accent); transition: width .28s cubic-bezier(.22, .8, .24, 1); }',
+      '.dsh-guide-btn:hover::before { width: 100%; }',
+      '.dsh-guide-btn > * { position: relative; z-index: 1; }',
+      '.dsh-guide-btn-next { display: flex; align-items: center; gap: 8px; }',
+      '.dsh-guide-next-arrow { font-size: 14px; letter-spacing: 0; }',
+      '.dsh-guide-intro-actions { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 18px; }',
+      '.dsh-guide-big { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 22px; box-sizing: border-box; border: 0; background: rgba(var(--dsh-accent-rgb), 0.12); color: var(--dsh-accent-text); font: inherit; cursor: pointer; transition: color .16s ease; }',
+      '.dsh-guide-big[data-primary] { background: rgba(var(--dsh-accent-rgb), 0.2); }',
+      '.dsh-guide-big::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dsh-accent); transition: width .28s cubic-bezier(.22, .8, .24, 1); }',
+      '.dsh-guide-big:hover::before { width: 100%; }',
+      '.dsh-guide-big > * { position: relative; z-index: 1; }',
+      /* 全局高对比悬停（约 0,4,0 + !important）会把按钮刷成实心，那样竖线动画就看不见了 —— 接管回来 */
+      '.dsh-guide .dsh-guide-card button.dsh-guide-btn:hover, .dsh-guide .dsh-guide-card button.dsh-guide-big:hover { background-color: rgba(var(--dsh-accent-rgb), 0.12) !important; color: var(--dsh-accent-ink) !important; }',
+      '.dsh-guide .dsh-guide-card button.dsh-guide-btn[data-primary]:hover, .dsh-guide .dsh-guide-card button.dsh-guide-big[data-primary]:hover { background-color: rgba(var(--dsh-accent-rgb), 0.2) !important; }',
+      '.dsh-guide-led-space { flex: none; height: 1px; }',
+      /* 按钮里是字库雪碧图（不是文字），全局悬停把它刷成实心后字会「消失」——这里把雪碧图压成黑 */
+      '.dsh-guide-big:hover .dsh-seven, .dsh-guide-btn:hover .dsh-seven, .dsh-guide-big:hover .dsh-seg, .dsh-guide-btn:hover .dsh-seg { filter: brightness(0); }',
+      '.dsh-guide-skip { position: absolute; right: 0; top: -26px; padding: 0; border: 0; background: transparent; color: rgba(var(--dsh-accent-text-rgb), 0.5); font: inherit; font-size: 12px; letter-spacing: 0.08em; cursor: pointer; }',
+      '.dsh-guide-skip:hover { background: transparent !important; color: var(--dsh-accent-text) !important; }',
+      '.dsh-guide .dsh-guide-card button.dsh-guide-skip:hover { background: transparent !important; color: var(--dsh-accent-text) !important; }',
+      '.dsh-guide-card[data-intro] { text-align: center; padding-bottom: 0; }',
+      '.dsh-guide-card[data-intro] .dsh-guide-led-guide { justify-content: center; margin-bottom: 18px; }',
+      '.dsh-guide-card[data-intro] .dsh-guide-title { font-size: 25px; letter-spacing: 0.14em; }',
+      '.dsh-guide-card[data-final] { text-align: center; width: 470px; padding-bottom: 0; }',
+      '.dsh-guide-card[data-final] .dsh-guide-title { font-size: 26px; line-height: 1.5; }',
+      '.dsh-guide-tail { margin-top: 7px; font-size: 16px; line-height: 1.85; letter-spacing: 0.02em; color: rgba(var(--dsh-accent-text-rgb), 0.86); }',
+      '.dsh-guide-card[data-final] .dsh-guide-body { font-size: 14px; line-height: 1.9; }',
+      '.dsh-guide-signoff { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; color: var(--dsh-accent-text); font-size: 16px; letter-spacing: 0.02em; }',
+      '.dsh-guide-signoff svg { display: block; }',
+      /* 嵌入式按钮：卡片最下面一整条，没有左侧亮线，只留悬停高亮 */
+      '.dsh-guide-embed { position: relative; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: calc(100% + 40px); margin: 18px -20px 0; min-height: 56px; border: 0; border-top: 1px solid rgba(var(--dsh-accent-rgb), 0.35); background: rgba(var(--dsh-accent-rgb), 0.08); color: var(--dsh-accent-text); font: inherit; cursor: pointer; transition: background .16s ease, color .16s ease; }',
+      '.dsh-guide-embed[data-primary] { background: rgba(var(--dsh-accent-rgb), 0.14); }',
+      '.dsh-guide-embed:hover { background: var(--dsh-accent); color: var(--dsh-accent-ink); }',
+      '.dsh-guide-embed:hover .dsh-seven { filter: brightness(0); }',
+      '.dsh-guide .dsh-guide-card button.dsh-guide-embed:hover { background-color: var(--dsh-accent) !important; color: var(--dsh-accent-ink) !important; }',
+      /* 开场卡：底部一整条，左右各一半（START / SKIP） */
+      '.dsh-guide-split { display: flex; width: calc(100% + 40px); margin: 18px -20px 0; }',
+      '.dsh-guide-split .dsh-guide-embed { flex: 1 1 0; width: auto; margin: 0; }',
+      '.dsh-guide-split .dsh-guide-embed + .dsh-guide-embed { border-left: 1px solid rgba(var(--dsh-accent-rgb), 0.35); }',
+      '.dsh-guide-tick { position: relative; width: 88px; height: 88px; margin: 4px auto 18px; border: 2px solid var(--dsh-accent); box-shadow: 0 0 30px rgba(var(--dsh-accent-rgb), 0.22); animation: dsh-guide-tickbox .26s cubic-bezier(.22, .8, .24, 1) both; }',
+      '.dsh-guide-tick svg { position: absolute; inset: 0; width: 100%; height: 100%; }',
+      '.dsh-guide-tick path { fill: none; stroke: var(--dsh-accent); stroke-width: 5; stroke-linecap: square; stroke-linejoin: miter; stroke-dasharray: 66; stroke-dashoffset: 66; filter: drop-shadow(0 0 6px rgba(var(--dsh-accent-rgb), 0.55)); animation: dsh-guide-tick .5s cubic-bezier(.65, 0, .35, 1) .2s forwards; }',
+      '@keyframes dsh-guide-tickbox { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }',
+      '@keyframes dsh-guide-tick { to { stroke-dashoffset: 0; } }',
       /* ---- 全局菜单设置页（2.9.0）：九宫格摆位 + 功能池 ---- */
       '.dsh-sm-note { margin: 2px 0 10px; color: rgba(var(--dsh-accent-text-rgb), 0.45); font-size: 11px; line-height: 1.7; }',
       '.dsh-sm-grid { display: grid; grid-template-columns: repeat(3, 82px); grid-auto-rows: 82px; gap: 8px; justify-content: center; margin: 6px 0 2px; }',
@@ -4660,7 +4770,11 @@ const VV_OPTIONS = [
           },
           "widget": {
             "enabled": true,
-            "strength": 100
+            "strength": 100,
+            "breathing": {
+              "enabled": true,
+              "amplitude": 12
+            }
           }
         },
         "tools": {
@@ -4717,7 +4831,7 @@ const VV_OPTIONS = [
        补一遍——缺的补上，已有的不动，删掉的记进 seed 状态、不再复活。所以往
        SEED_PRESETS 里加新条目不用改版本号，下次打开就会出现在老用户那里。 */
     const PRESET_SEED_KEY = 'dsh-exv-presets.seed.v1';
-    const SEED_PRESETS = [{"id":"pmwqf7cnm","name":"DSH 原生","tags":{"function":"none","resolution":"1k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"ak74m","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":4,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8845195770263672,"ry":0.2914428492954799},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","balance","status","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqfl2mn","name":"极简工作流","tags":{"function":"full","resolution":"1k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#737373","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8875,"ry":0.11857142857142858},"status":{"rx":0.8890625,"ry":0.22214285714285714},"clock":{"rx":0.884765625,"ry":0.3264285714285714},"clip-1":{"rx":0.884765625,"ry":0.4342857142857143},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11328125,"ry":0.5414285714285715}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"full","clip-1":"3"},"hidden":[],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqg14iw","name":"流星雨","tags":{"function":"minimal","resolution":"2k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FFF0"},"ui":{"scale":"2k"},"background":{"preset":"starsky","solidColor":"#737373","brightness":70,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":60,"resolution":1440,"density":25,"lengthMin":30,"lengthMax":60,"speed":100,"effect":"meteor","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":120,"meteorTrail":0,"meteorMode":"net","headGlow":"glow","opacity":25,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":true,"size":225,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":35},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100}},"tools":{"size":90,"mode":"fixed","corner":"br","margin":5}},"layout":{"positions":{"balance":{"rx":0.889453125,"ry":0.18071428571428572},"status":{"rx":0.8890625,"ry":0.22214285714285714},"clock":{"rx":0.884765625,"ry":0.3264285714285714},"clip-1":{"rx":0.884765625,"ry":0.4342857142857143},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11328125,"ry":0.5414285714285715}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"full","clock":"full","clip-1":"3"},"hidden":["clip-1","clip-2","clip-3","clock","notepad"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqi0d3z","name":"黑客帝国","tags":{"function":"minimal","resolution":"2k","vv":"none","character":"","breathing":"off","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FF00"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":150,"lengthMin":14,"lengthMax":32,"speed":80,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"glow","opacity":60,"scanMode":"2d","scanSpeed":200,"scanBrightness":40,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":90},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":30,"radius":400}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8975507736206054,"ry":0.11425000871930803},"status":{"rx":0.891292953491211,"ry":0.21970714024135043},"clock":{"rx":0.906429672241211,"ry":0.2690214320591518},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11553516387939453,"ry":0.23965713500976563}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock","notepad"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqgoj9v","name":"圣辉加冕","tags":{"function":"none","resolution":"2k","vv":"static","character":"scarl","breathing":"on","scene":"neutral","motion":"full"},"config":{"version":3,"theme":{"accent":"#F0FF33"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":150,"gridBreathing":{"enabled":true,"amplitude":60},"cellSize":12,"fps":60,"resolution":1440,"density":65,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":true,"amplitude":20}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"scarl","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":true,"radius":75,"brightness":150},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":105,"x":4,"y":8},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":true,"brightness":200,"radius":55},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":200,"radius":70}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":50},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":35},"widget":{"enabled":true,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqgwmzf","name":"月海盈辉","tags":{"function":"none","resolution":"2k","vv":"static","character":"scarh","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"starsky","solidColor":"#151517","brightness":35,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":true,"gridBrightness":40,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":20,"fps":60,"resolution":1440,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"3d","scanSpeed":85,"scanBrightness":65,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"scarh","live2d":"vector_6701_n","fps":60,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":60},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":105,"x":4,"y":8},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":10}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":25,"radius":710,"mode":"3d","speed":80},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":50},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":60},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqh33rf","name":"思考者","tags":{"function":"minimal","resolution":"1k","vv":"static","character":"ak12","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"cyberpunk","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"ak12","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":80,"x":-32,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":200,"radius":180}},"parallax":{"bg":{"enabled":true,"strength":75},"grid":{"enabled":false,"strength":100},"logos":{"enabled":true,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":true,"strength":200}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.9062460899353028,"ry":0.4476357160295759},"clock":{"rx":0.8889218330383301,"ry":0.3254428536551339},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqhj2pf","name":"轨道集束打击","tags":{"function":"none","resolution":"2k","vv":"static","character":"vector","breathing":"on","scene":"neutral","motion":"full"},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#000000","brightness":35,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":200,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":70,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":90},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":true,"brightness":30,"radius":400}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":115,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8902265548706054,"ry":0.23610713413783482},"clock":{"rx":0.906429672241211,"ry":0.2690214320591518},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","balance","status","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqj2i3j","name":"沙滩漫步","tags":{"function":"none","resolution":"1k","vv":"static","character":"m200","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"sunofbeach","solidColor":"#151517","brightness":60,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":65,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"m200","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":90,"x":-20,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqjf95p","name":"北国VV","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"vector","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":10,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"phosphor","meteorAngleMin":15,"meteorAngleMax":90,"meteorSpeed":60,"meteorTrail":0,"meteorMode":"net","headGlow":"none","opacity":85,"scanMode":"3d","scanSpeed":135,"scanBrightness":60,"breathing":{"enabled":true,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"vector_6701_n","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":188,"x":18,"y":35,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":85,"radius":651,"mode":"3d","speed":90},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":50},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":true,"strength":50},"widget":{"enabled":true,"strength":200}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8828125,"ry":0.3156071472167969},"clock":{"rx":0.8939999580383301,"ry":0.13094286237444197},"clip-1":{"rx":0.11531639099121094,"ry":0.42127144949776785},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11518745422363282,"ry":0.359278564453125}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"3"},"hidden":["clock","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwqjtms4","name":"二级平层","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"ump45","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#00FFF0"},"ui":{"scale":"2k"},"background":{"preset":"cityflight","solidColor":"#000000","brightness":30,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"rain","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"none","opacity":70,"scanMode":"2d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":5}},"logos":{"preset":"default","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"ump45mod_n","fps":90,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":false,"expression":false},"entrance":false,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":150,"radius":100,"mode":"2d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":25},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.856640625,"ry":0.13071428571428573},"status":{"rx":0.855859375,"ry":0.23857142857142857},"clock":{"rx":0.777734375,"ry":0.115},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.299,"status":1.11,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwqk6lzq","name":"极致流畅小怪兽","tags":{"function":"full","character":"hk416","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"solar","solidColor":"#000000","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":60,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":35,"meteorSpeed":100,"meteorTrail":4,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":5}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"hk416mod_n","fps":120,"renderScale":"2","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":150,"radius":449,"mode":"3d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":[],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwspx271","name":"SPACE-X","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"ro635","breathing":"off","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"deltaheavy","solidColor":"#000000","brightness":100,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":5}},"logos":{"preset":"default","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"ro635_4504","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8344452857971192,"ry":0.17142143249511718},"status":{"rx":0.8348163604736328,"ry":0.25057141985212056},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwtpl271","name":"空白模板","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"none","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":true,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ro635_4504","fps":30,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8344452857971192,"ry":0.17142143249511718},"status":{"rx":0.8348163604736328,"ry":0.25057141985212056},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clock","balance","status","notepad","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrpn4jb","name":"猩红代码风暴","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#171717","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":140,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":125,"lengthMin":14,"lengthMax":32,"speed":125,"effect":"rain","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":40,"meteorSpeed":85,"meteorTrail":3,"meteorMode":"net","headGlow":"none","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"hk416mod_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","clock","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrpnjx7","name":"流星雨模板","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":140,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":40,"meteorSpeed":85,"meteorTrail":3,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"hk416mod_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","clock","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrq0bcq","name":"为坠落的狗子命名","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"m4sop","breathing":"off","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"planetshine","solidColor":"#000000","brightness":30,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"phosphor","meteorAngleMin":70,"meteorAngleMax":84,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":24}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"m4_sopmod_ii_4507_d","fps":90,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":120,"x":4,"y":15,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":false,"expression":false},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":150,"radius":100,"mode":"2d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":40},"widget":{"enabled":false,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.856640625,"ry":0.13071428571428573},"status":{"rx":0.855859375,"ry":0.23857142857142857},"clock":{"rx":0.777734375,"ry":0.115},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.299,"status":1.11,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwrq7ltu","name":"黄昏,平流层和她","tags":{"function":"minimal","resolution":"2k","vv":"live2d","character":"m4a1","breathing":"on","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FF00"},"ui":{"scale":"2k"},"background":{"preset":"overtheclouds","solidColor":"#000000","brightness":85,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":5}},"logos":{"preset":"mark","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"m4a1mod","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":177,"x":-22,"y":74,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":25},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8981054306030274,"ry":0.37750714983258926},"status":{"rx":0.8906796455383301,"ry":0.4226785714285714},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8784570693969727,"ry":0.28505713326590404},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad"],"clipSizes":{"clip-1":{"w":140,"h":110},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"}];
+    const SEED_PRESETS = [{"id":"pmwqf7cnm","name":"DSH 原生","tags":{"function":"none","resolution":"1k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"ak74m","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":4,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8845195770263672,"ry":0.2914428492954799},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","balance","status","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqfl2mn","name":"极简工作流","tags":{"function":"full","resolution":"1k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#737373","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8875,"ry":0.11857142857142858},"status":{"rx":0.8890625,"ry":0.22214285714285714},"clock":{"rx":0.884765625,"ry":0.3264285714285714},"clip-1":{"rx":0.884765625,"ry":0.4342857142857143},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11328125,"ry":0.5414285714285715}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"full","clip-1":"3"},"hidden":[],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqg14iw","name":"流星雨","tags":{"function":"minimal","resolution":"2k","vv":"none","character":"","breathing":"off","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FFF0"},"ui":{"scale":"2k"},"background":{"preset":"starsky","solidColor":"#737373","brightness":70,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":60,"resolution":1440,"density":25,"lengthMin":30,"lengthMax":60,"speed":100,"effect":"meteor","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":120,"meteorTrail":0,"meteorMode":"net","headGlow":"glow","opacity":25,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":true,"size":225,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":35},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":90,"mode":"fixed","corner":"br","margin":5}},"layout":{"positions":{"balance":{"rx":0.889453125,"ry":0.18071428571428572},"status":{"rx":0.8890625,"ry":0.22214285714285714},"clock":{"rx":0.884765625,"ry":0.3264285714285714},"clip-1":{"rx":0.884765625,"ry":0.4342857142857143},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11328125,"ry":0.5414285714285715}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"full","clock":"full","clip-1":"3"},"hidden":["clip-1","clip-2","clip-3","clock","notepad"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqi0d3z","name":"黑客帝国","tags":{"function":"minimal","resolution":"2k","vv":"none","character":"","breathing":"off","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FF00"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":150,"lengthMin":14,"lengthMax":32,"speed":80,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"glow","opacity":60,"scanMode":"2d","scanSpeed":200,"scanBrightness":40,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":90},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":30,"radius":400}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8975507736206054,"ry":0.11425000871930803},"status":{"rx":0.891292953491211,"ry":0.21970714024135043},"clock":{"rx":0.906429672241211,"ry":0.2690214320591518},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11553516387939453,"ry":0.23965713500976563}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock","notepad"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"默认&模板"},{"id":"pmwqgoj9v","name":"圣辉加冕","tags":{"function":"none","resolution":"2k","vv":"static","character":"scarl","breathing":"on","scene":"neutral","motion":"full"},"config":{"version":3,"theme":{"accent":"#F0FF33"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":150,"gridBreathing":{"enabled":true,"amplitude":60},"cellSize":12,"fps":60,"resolution":1440,"density":65,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":true,"amplitude":20}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"scarl","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":true,"radius":75,"brightness":150},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":105,"x":4,"y":8},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":true,"brightness":200,"radius":55},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":200,"radius":70}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":50},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":35},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqgwmzf","name":"月海盈辉","tags":{"function":"none","resolution":"2k","vv":"static","character":"scarh","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"starsky","solidColor":"#151517","brightness":35,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":true,"gridBrightness":40,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":20,"fps":60,"resolution":1440,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"3d","scanSpeed":85,"scanBrightness":65,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"scarh","live2d":"vector_6701_n","fps":60,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":60},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":105,"x":4,"y":8},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":10}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":25,"radius":710,"mode":"3d","speed":80},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":50},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":60},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqh33rf","name":"思考者","tags":{"function":"minimal","resolution":"1k","vv":"static","character":"ak12","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"cyberpunk","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"ak12","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":80,"x":-32,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":200,"radius":180}},"parallax":{"bg":{"enabled":true,"strength":75},"grid":{"enabled":false,"strength":100},"logos":{"enabled":true,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":true,"strength":200,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.9062460899353028,"ry":0.4476357160295759},"clock":{"rx":0.8889218330383301,"ry":0.3254428536551339},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqhj2pf","name":"轨道集束打击","tags":{"function":"none","resolution":"2k","vv":"static","character":"vector","breathing":"on","scene":"neutral","motion":"full"},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#000000","brightness":35,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":200,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":70,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"text","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"vv","live2d":"ar15_4508","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":90},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":true,"brightness":30,"radius":400}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":false,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":115,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8902265548706054,"ry":0.23610713413783482},"clock":{"rx":0.906429672241211,"ry":0.2690214320591518},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","balance","status","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqj2i3j","name":"沙滩漫步","tags":{"function":"none","resolution":"1k","vv":"static","character":"m200","breathing":"on","scene":"public","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"sunofbeach","solidColor":"#151517","brightness":60,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":65,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"mark","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"static","preset":"m200","live2d":"vector_6701_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":90,"x":-20,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8854022979736328,"ry":0.23187142508370537},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.8103320121765136,"ry":0.3364499991280692}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad","clip-1","clip-2","clip-3","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":false,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置静态"},{"id":"pmwqjf95p","name":"北国VV","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"vector","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"frankfurt","solidColor":"#151517","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":10,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"phosphor","meteorAngleMin":15,"meteorAngleMax":90,"meteorSpeed":60,"meteorTrail":0,"meteorMode":"net","headGlow":"none","opacity":85,"scanMode":"3d","scanSpeed":135,"scanBrightness":60,"breathing":{"enabled":true,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":false,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"vector_6701_n","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":188,"x":18,"y":35,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":85,"radius":651,"mode":"3d","speed":90},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":50},"grid":{"enabled":true,"strength":100},"logos":{"enabled":false,"strength":100},"vv":{"enabled":true,"strength":50},"widget":{"enabled":true,"strength":200,"breathing":{"enabled":false,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8924726486206055,"ry":0.1986214338030134},"status":{"rx":0.8828125,"ry":0.3156071472167969},"clock":{"rx":0.8939999580383301,"ry":0.13094286237444197},"clip-1":{"rx":0.11531639099121094,"ry":0.42127144949776785},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11518745422363282,"ry":0.359278564453125}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"3"},"hidden":["clock","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwqjtms4","name":"二级平层","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"ump45","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#00FFF0"},"ui":{"scale":"2k"},"background":{"preset":"cityflight","solidColor":"#000000","brightness":30,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"rain","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"volley","headGlow":"none","opacity":70,"scanMode":"2d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":5}},"logos":{"preset":"default","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"ump45mod_n","fps":90,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":false,"expression":false},"entrance":false,"breathing":{"enabled":true,"amplitude":6}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":150,"radius":100,"mode":"2d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":25},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.856640625,"ry":0.13071428571428573},"status":{"rx":0.855859375,"ry":0.23857142857142857},"clock":{"rx":0.777734375,"ry":0.115},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.299,"status":1.11,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwqk6lzq","name":"极致流畅小怪兽","tags":{"function":"full","character":"hk416","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#4D6BFE"},"ui":{"scale":"2k"},"background":{"preset":"solar","solidColor":"#000000","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":125,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":60,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":35,"meteorSpeed":100,"meteorTrail":4,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":5}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"hk416mod_n","fps":120,"renderScale":"2","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":150,"radius":449,"mode":"3d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":[],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwspx271","name":"SPACE-X","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"ro635","breathing":"off","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"deltaheavy","solidColor":"#000000","brightness":100,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":5}},"logos":{"preset":"default","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"ro635_4504","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8344452857971192,"ry":0.17142143249511718},"status":{"rx":0.8348163604736328,"ry":0.25057141985212056},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwtpl271","name":"空白模板","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":100,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":16,"fps":30,"resolution":720,"density":100,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"rain","charMode":"binary","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"none","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":true,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"ro635_4504","fps":30,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":true,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8344452857971192,"ry":0.17142143249511718},"status":{"rx":0.8348163604736328,"ry":0.25057141985212056},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clock","balance","status","notepad","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrpn4jb","name":"猩红代码风暴","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"solid","solidColor":"#171717","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":140,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":125,"lengthMin":14,"lengthMax":32,"speed":125,"effect":"rain","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":40,"meteorSpeed":85,"meteorTrail":3,"meteorMode":"net","headGlow":"none","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"hk416mod_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","clock","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrpnjx7","name":"流星雨模板","tags":{"character":""},"config":{"version":3,"theme":{"accent":"#FFFFFF"},"ui":{"scale":"2k"},"background":{"preset":"darkness","solidColor":"#000000","brightness":25,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":140,"gridBreathing":{"enabled":false,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":25,"meteorAngleMax":40,"meteorSpeed":85,"meteorTrail":3,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"2d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":12}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"none","preset":"vv","live2d":"hk416mod_n","fps":30,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":100,"radius":550,"mode":"2d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":25},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":110,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8341327667236328,"ry":0.13807143075125558},"status":{"rx":0.8341914176940918,"ry":0.25668570382254463},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8686367034912109,"ry":0.3171571568080357},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.502,"status":1.11,"clock":1},"modes":{"balance":"full","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["notepad","clip-1","clip-2","clip-3","clock","status","balance"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":true,"folder":"默认&模板"},{"id":"pmwrq0bcq","name":"为坠落的狗子命名","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"m4sop","breathing":"off","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#FF6161"},"ui":{"scale":"2k"},"background":{"preset":"planetshine","solidColor":"#000000","brightness":30,"breathing":{"enabled":false,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":true,"grid":true,"gridBrightness":100,"gridBreathing":{"enabled":true,"amplitude":50},"cellSize":16,"fps":90,"resolution":1440,"density":200,"lengthMin":14,"lengthMax":32,"speed":100,"effect":"meteor","charMode":"phosphor","meteorAngleMin":70,"meteorAngleMax":84,"meteorSpeed":200,"meteorTrail":1,"meteorMode":"net","headGlow":"glow","opacity":100,"scanMode":"2d","scanSpeed":115,"scanBrightness":90,"breathing":{"enabled":true,"amplitude":24}},"logos":{"preset":"default","enabled":false,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"m4_sopmod_ii_4507_d","fps":90,"renderScale":"auto","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":120,"x":4,"y":15,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":false,"expression":false},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":true,"brightness":100,"radius":60},"ripple":{"enabled":true,"brightness":150,"radius":100,"mode":"2d","speed":75},"press":{"enabled":true,"brightness":45,"radius":108}},"parallax":{"bg":{"enabled":false,"strength":100},"grid":{"enabled":true,"strength":100},"logos":{"enabled":true,"strength":20},"vv":{"enabled":true,"strength":40},"widget":{"enabled":false,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.856640625,"ry":0.13071428571428573},"status":{"rx":0.855859375,"ry":0.23857142857142857},"clock":{"rx":0.777734375,"ry":0.115},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1.299,"status":1.11,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clip-1","clip-2","clip-3","clock"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":false},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmwrq7ltu","name":"黄昏,平流层和她","tags":{"function":"minimal","resolution":"2k","vv":"live2d","character":"m4a1","breathing":"on","scene":"neutral","motion":"calm"},"config":{"version":3,"theme":{"accent":"#00FF00"},"ui":{"scale":"2k"},"background":{"preset":"overtheclouds","solidColor":"#000000","brightness":85,"breathing":{"enabled":true,"amplitude":12},"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0}},"rain":{"enabled":false,"grid":false,"gridBrightness":125,"gridBreathing":{"enabled":false,"amplitude":100},"cellSize":16,"fps":90,"resolution":1440,"density":100,"lengthMin":24,"lengthMax":48,"speed":120,"effect":"meteor","charMode":"phosphor","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"streak","opacity":100,"scanMode":"3d","scanSpeed":100,"scanBrightness":100,"breathing":{"enabled":false,"amplitude":5}},"logos":{"preset":"mark","enabled":true,"size":150,"corner":"tr","breathing":{"enabled":true,"amplitude":12},"marginX":36,"marginY":64},"vv":{"mode":"live2d","preset":"vv","live2d":"m4a1mod","fps":90,"renderScale":"auto","light":{"enabled":false,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":167,"x":2,"y":5,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":177,"x":-22,"y":74,"eye":true},"ro635_4504":{"scale":132,"x":3,"y":32,"eye":true},"ro635mod":{"scale":146,"x":3,"y":49,"eye":true},"ump45mod_n":{"scale":139,"x":-32,"y":28,"eye":false},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":82,"x":39,"y":3},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":false,"amplitude":12}},"pointer":{"light":{"enabled":false,"brightness":100,"radius":60},"ripple":{"enabled":false,"brightness":100,"radius":550,"mode":"3d","speed":100},"press":{"enabled":false,"brightness":100,"radius":108}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":false,"strength":25},"logos":{"enabled":true,"strength":100},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":100,"breathing":{"enabled":true,"amplitude":12}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10}},"layout":{"positions":{"balance":{"rx":0.8981054306030274,"ry":0.37750714983258926},"status":{"rx":0.8906796455383301,"ry":0.4226785714285714},"clock":{"rx":0.8904766082763672,"ry":0.255221426827567},"clip-1":{"rx":0.8784570693969727,"ry":0.28505713326590404},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11171875,"ry":0.36214285714285716}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"minimal","status":"minimal","clock":"minimal","clip-1":"1"},"hidden":["clock","notepad"],"clipSizes":{"clip-1":{"w":140,"h":110},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"},{"id":"pmx74z31l","name":"三级底层","tags":{"function":"workflow","resolution":"2k","vv":"live2d","character":"ro635","breathing":"on","scene":"private","motion":"full"},"config":{"version":3,"theme":{"accent":"#F0FF33"},"ui":{"scale":"2k"},"background":{"preset":"chips","solidColor":"#151517","brightness":45,"local":{"id":"","fit":"cover","scale":100,"x":0,"y":0},"breathing":{"enabled":true,"amplitude":12}},"rain":{"enabled":true,"grid":true,"gridBrightness":150,"gridBreathing":{"enabled":true,"amplitude":100},"cellSize":21,"fps":120,"resolution":1440,"density":150,"lengthMin":30,"lengthMax":60,"speed":200,"effect":"rain","charMode":"zero","meteorAngleMin":55,"meteorAngleMax":75,"meteorSpeed":100,"meteorTrail":0.9,"meteorMode":"net","headGlow":"none","opacity":50,"scanMode":"3d","scanSpeed":120,"scanBrightness":70,"breathing":{"enabled":true,"amplitude":24}},"logos":{"preset":"gfl-gk","enabled":true,"size":180,"corner":"tr","marginX":48,"marginY":283,"breathing":{"enabled":true,"amplitude":24}},"vv":{"mode":"live2d","preset":"vv","live2d":"ro635mod","fps":120,"renderScale":"1.5","light":{"enabled":true,"radius":50,"brightness":50},"live2dConfig":{"ar15_4508":{"scale":180,"x":-9,"y":52,"eye":true},"ar15mod_n":{"scale":150,"x":1,"y":59,"eye":true},"hk416_3401_n":{"scale":143,"x":3,"y":45,"eye":true},"hk416_3401_d":{"scale":148,"x":0,"y":33,"eye":true},"hk416_805":{"scale":135,"x":1,"y":37,"eye":true},"hk416mod_n":{"scale":155,"x":2,"y":8,"eye":true},"m4_sopmod_ii_4507_n":{"scale":165,"x":1,"y":53,"eye":false},"m4_sopmod_ii_4507_d":{"scale":114,"x":4,"y":0,"eye":false},"m4_sopmod_iimod":{"scale":135,"x":-1,"y":39,"eye":false},"m4a1mod":{"scale":142,"x":2,"y":49,"eye":true},"ro635_4504":{"scale":139,"x":3,"y":37,"eye":true},"ro635mod":{"scale":135,"x":36,"y":34,"eye":true},"ump45mod_n":{"scale":139,"x":0,"y":40,"eye":true},"vector_1901":{"scale":153,"x":16,"y":60,"eye":true},"vector_6701_n":{"scale":170,"x":5,"y":26,"eye":true}},"staticConfig":{"scale":100,"x":0,"y":0},"glance":{"enabled":true,"expression":true},"entrance":true,"breathing":{"enabled":true,"amplitude":24}},"pointer":{"light":{"enabled":true,"brightness":125,"radius":100},"ripple":{"enabled":true,"brightness":100,"radius":353,"mode":"3d","speed":60},"press":{"enabled":true,"brightness":193,"radius":40}},"parallax":{"bg":{"enabled":true,"strength":100},"grid":{"enabled":true,"strength":200},"logos":{"enabled":true,"strength":200},"vv":{"enabled":true,"strength":100},"widget":{"enabled":true,"strength":200,"breathing":{"enabled":true,"amplitude":24}}},"tools":{"size":100,"mode":"follow","corner":"tr","margin":10},"widgets":{"clock":{"timeline":true,"water":"minute"},"status":{"timeline":true}}},"layout":{"positions":{"balance":{"rx":0.10816797018051147,"ry":0.1801999991280692},"status":{"rx":0.11106640100479126,"ry":0.2911285618373326},"clock":{"rx":0.8614285473753078,"ry":0.36020462199038034},"clip-1":{"rx":0.8815234184265137,"ry":0.335557141985212},"clip-2":{"rx":0.8838828086853028,"ry":0.4840714372907366},"clip-3":{"rx":0.7395898818969726,"ry":0.5327071271623884},"notepad":{"rx":0.11060156822204589,"ry":0.44542144775390624}},"scales":{"balance":1,"status":1,"clock":1},"modes":{"balance":"full","status":"full","clock":"minimal","clip-1":"1"},"hidden":["clock","clip-1","clip-2","clip-3"],"clipSizes":{"clip-1":{"w":179,"h":144},"clip-2":{"w":184,"h":148},"clip-3":{"w":186,"h":148}},"notepad":{"size":{"w":418,"h":640},"minimized":true}},"prefs":{"boot":true,"toolsAutoRetract":true},"visual":{"dsh-exv-theme-visual":{"version":1,"boot":true,"bootRes":"2k","effects":[],"chromaLevel":"std","palette":false,"hue":180,"sat":100,"light":50,"background":"none","backgroundSize":100,"backgroundX":0,"backgroundY":0}},"builtin":true,"template":false,"folder":"预置动态"}];
     /* 2.6.0：预设文件夹。只存文件夹名（顺序即显示顺序）；预设用 folder 字段指过来，
        所以文件夹可以先建空的、也可以和预设同生共死。 */
     const PRESET_FOLDER_KEY = 'dsh-exv-preset-folders.v1';
@@ -4758,7 +4872,7 @@ const VV_OPTIONS = [
       }
     };
     /* 随包预设的内容版本：动 SEED_PRESETS（配置 / 标签 / 布局 / 文件夹）时 +1 */
-    const PRESET_SEED_VERSION = 9;
+    const PRESET_SEED_VERSION = 10;
     /* 已经下架的随包预设：本地那份也一起删掉（用新预设取代旧模板时用） */
     const PRESET_SEED_RETIRED = ['pmwm6jtmr', 'pmwm62a5r', 'pmwm642to', 'pmwm5t15v', 'pmwm67i3y', 'pmwm6c3p9', 'pmwm6g2mx', 'pmwm6hje8', 'pmwm87g66', 'pmwm8emll', 'pmwm8hpcn', 'pmwmvgy6v', 'pmwnboa7x'];
     const markSeedPresetDeleted = (id) => {
@@ -4809,6 +4923,36 @@ const VV_OPTIONS = [
         /* 迁移失败不影响预设页本身 */
       }
     };
+    /* 3.0：组件层的位移呼吸从 LOGO 层拆出来（config.parallax.widget.breathing）。
+       老配置 / 老预设没有这个键时，按它原来实际吃的 LOGO 层呼吸值补上，观感不变。 */
+    const withWidgetBreathing = (config) => {
+      if (!config || typeof config !== 'object') return config;
+      const parallax = config.parallax && typeof config.parallax === 'object' ? config.parallax : null;
+      const widget = parallax && parallax.widget && typeof parallax.widget === 'object' ? parallax.widget : null;
+      if (widget && widget.breathing && typeof widget.breathing === 'object') return config;
+      const logos = config.logos && typeof config.logos === 'object' ? config.logos : null;
+      const source = logos && logos.breathing && typeof logos.breathing === 'object'
+        ? logos.breathing
+        : { enabled: true, amplitude: 12 };
+      const next = Object.assign({}, config);
+      next.parallax = Object.assign({}, parallax || {});
+      next.parallax.widget = Object.assign({}, widget || { enabled: true, strength: 100 }, {
+        breathing: {
+          enabled: source.enabled !== false,
+          amplitude: Number.isFinite(Number(source.amplitude)) ? Number(source.amplitude) : 12,
+        },
+      });
+      return next;
+    };
+    /* 3.0：增强包出厂预设早先落成了「用户自定义」——带增强包内容的预设统一归到「增强包」文件夹 */
+    const VISUAL_PRESET_FOLDER = '增强包';
+    const presetHasVisualContent = (preset) => {
+      const pack = preset && preset.visual && preset.visual['dsh-exv-theme-visual'];
+      if (!pack) return false;
+      if (pack.palette === true) return true;
+      if (typeof pack.background === 'string' && pack.background && pack.background !== 'none') return true;
+      return Array.isArray(pack.effects) && pack.effects.length > 0;
+    };
     const seedPresets = () => {
       migratePresetLibrary();
       const state = readSeedState();
@@ -4824,6 +4968,26 @@ const VV_OPTIONS = [
         }
       }
       const byId = new Map(list.map((preset) => [preset.id, preset]));
+      /* 3.0：组件层呼吸从 LOGO 层拆出来 —— 库里所有预设（出厂 / 自建 / 增强包）都补上这个键，
+         值取它原来实际吃的 LOGO 层呼吸。 */
+      list.forEach((preset) => {
+        const upgraded = withWidgetBreathing(preset.config);
+        if (upgraded !== preset.config) { preset.config = upgraded; changed = true; }
+      });
+      /* 3.0：带增强包内容的预设统一放到「增强包」文件夹（以前落成了「用户自定义」） */
+      let needVisualFolder = false;
+      list.forEach((preset) => {
+        if (!presetHasVisualContent(preset)) return;
+        needVisualFolder = true;
+        if (preset.folder !== VISUAL_PRESET_FOLDER) { preset.folder = VISUAL_PRESET_FOLDER; changed = true; }
+      });
+      if (needVisualFolder) {
+        const visualFolders = readFolders();
+        if (visualFolders.indexOf(VISUAL_PRESET_FOLDER) < 0) {
+          visualFolders.push(VISUAL_PRESET_FOLDER);
+          writeFolders(visualFolders);
+        }
+      }
       /* 2.7.1：随包预设内容版本变化时，把本地那份出厂预设刷新成新内容 */
       const refreshSeeds = state.version !== PRESET_SEED_VERSION;
       /* 2.6.2：增强包在加载时把自己的出厂预设 push 进 window.__DSH_EXV_PRESET_SEEDS__，
@@ -4868,7 +5032,7 @@ const VV_OPTIONS = [
           if (refreshSeeds) {
             existing.name = String(preset.name || existing.name || '预设').slice(0, 40);
             existing.tags = preset.tags && typeof preset.tags === 'object' ? preset.tags : existing.tags;
-            existing.config = themeNormalize(preset.config);
+            existing.config = themeNormalize(withWidgetBreathing(preset.config));
             if (preset.layout && typeof preset.layout === 'object') existing.layout = preset.layout;
             if (preset.prefs && typeof preset.prefs === 'object') existing.prefs = preset.prefs;
             if (preset.visual && typeof preset.visual === 'object') existing.visual = preset.visual;
@@ -4881,7 +5045,7 @@ const VV_OPTIONS = [
           name: String(preset.name || '预设').slice(0, 40),
           tags: preset.tags && typeof preset.tags === 'object' ? preset.tags : {},
           /* 2.7.1：随包预设的配置也过一遍 normalize，老预设里缺的新字段直接补上 */
-          config: themeNormalize(preset.config),
+          config: themeNormalize(withWidgetBreathing(preset.config)),
           layout: preset.layout && typeof preset.layout === 'object' ? preset.layout : null,
           prefs: preset.prefs && typeof preset.prefs === 'object' ? preset.prefs : null,
           visual: preset.visual && typeof preset.visual === 'object' ? preset.visual : null,
@@ -6915,6 +7079,28 @@ const VV_OPTIONS = [
       const [hoverNode, setHoverNode] = React.useState(null);
       const [hoverMarker, setHoverMarker] = React.useState(null);
 
+      /* 3.0：全局菜单入口的外圈线框跟随指针做小幅视差。坐标只在这一刻算进 CSS 变量，
+         不进 React 状态（pointermove 每帧 setState 会把整个面板重渲一遍）。
+         rect 在 pointerenter 时缓存一次——面板开着的时候不会改大小。 */
+      const menuEntryRef = React.useRef(null);
+      const menuEntryRectRef = React.useRef(null);
+      const trackMenuEntryParallax = (event) => {
+        const host = menuEntryRef.current;
+        if (!host) return;
+        if (!menuEntryRectRef.current) menuEntryRectRef.current = host.getBoundingClientRect();
+        const rect = menuEntryRectRef.current;
+        if (!rect || !rect.width || !rect.height) return;
+        host.style.setProperty('--mg-x', ((event.clientX - rect.left) / rect.width - 0.5).toFixed(3));
+        host.style.setProperty('--mg-y', ((event.clientY - rect.top) / rect.height - 0.5).toFixed(3));
+      };
+      const restMenuEntryParallax = () => {
+        menuEntryRectRef.current = null;
+        const host = menuEntryRef.current;
+        if (!host) return;
+        host.style.setProperty('--mg-x', '0');
+        host.style.setProperty('--mg-y', '0');
+      };
+
       React.useLayoutEffect(() => {
         const page = treePageRef.current;
         if (!page) return;
@@ -7327,6 +7513,19 @@ const VV_OPTIONS = [
         sliderRow('呼吸幅度', breathing.amplitude, 0, 24, (next) => patchLive({ [group]: { breathing: { amplitude: next } } }), (value) => `${value}px`, THEME_DEFAULTS[group].breathing.amplitude),
       ];
 
+      /* 3.0：组件层自己的位移呼吸。路径在 parallax.widget.breathing（和其它层不一样），
+         所以不能复用 breathingRows。 */
+      const widgetBreathingRows = (breathing) => {
+        const value = breathing && typeof breathing === 'object' ? breathing : THEME_DEFAULTS.parallax.widget.breathing;
+        return [
+          liveRow('位移呼吸', h(Switch, {
+            on: value.enabled !== false,
+            onChange: (next) => patchLive({ parallax: { widget: { breathing: { enabled: next } } } }),
+          })),
+          sliderRow('呼吸幅度', value.amplitude, 0, 24, (next) => patchLive({ parallax: { widget: { breathing: { amplitude: next } } } }), (label) => `${label}px`, THEME_DEFAULTS.parallax.widget.breathing.amplitude),
+        ];
+      };
+
       /* 2.7.1：每层一份「鼠标视差」——开关 + 强度（100% = 该层原来的位移幅度）。
          开关和强度都即时生效，和旁边那组「位移呼吸」同一套手感。
          2.8.1：组件层与 LOGO 层同参数（18px 基准 / 0–200%），位移量一样多。 */
@@ -7373,6 +7572,8 @@ const VV_OPTIONS = [
         { id: 'other', label: '其他', children: [
           { id: 'other/logo', label: 'LOGO' },
           { id: 'other/boot', label: '开场动画' },
+          /* 3.0：首次打开主题时的轻量化引导，随时可以在这里重看 */
+          { id: 'other/guide', label: '新手教程' },
         ] },
         /* 2.9.2：性能根回来了——这次只放「毛玻璃」与「长对话按需排版」两件本机设置。
            2.7.0 曾取消性能根（帧率/分辨率归各自对象），别把那些搬回来。 */
@@ -8054,6 +8255,27 @@ const VV_OPTIONS = [
             })));
         }
 
+        if (node === 'other/guide') {
+          return h('div', { className: 'dsh-bg-section' },
+            h('div', { className: 'dsh-bg-hint' }, '首次打开主题时会自动走一遍：开场弹窗、三小只入口、组件编辑、桌面模式、背景编辑、全局菜单，最后一步打个勾。'),
+            h('div', { className: 'dsh-bg-hint' }, '重看不会改动任何设置，面板会自动收起来；中途可以随时跳过。'),
+            row('引导', h('button', {
+              type: 'button',
+              className: 'dsh-bg-btn',
+              'data-primary': '',
+              onClick: () => {
+                try { if (window.__DSH_EXV_GUIDE__) window.__DSH_EXV_GUIDE__.start(); } catch (error) { /* ignore */ }
+              },
+            }, '重新观看')),
+            row('完成标记', h('button', {
+              type: 'button',
+              className: 'dsh-bg-btn',
+              onClick: () => {
+                try { window.localStorage.removeItem(GUIDE_KEY); } catch (error) { /* ignore */ }
+              },
+            }, '清除（下次启动自动弹）')));
+        }
+
         if (node === 'hud/interact') {
           const toolsCfg = draft.tools || { size: 100, mode: 'follow', corner: 'tr', margin: 10 };
           return h('div', { className: 'dsh-bg-section' },
@@ -8078,6 +8300,9 @@ const VV_OPTIONS = [
               h('div', { className: 'dsh-bg-hint' }, '跟随模式：贴在输入框右侧、随输入框上下移动（右边栏打开时会自动让开）。'),
             ]),
             ...parallaxRows('widget'),
+            groupTitle('位移呼吸'),
+            ...widgetBreathingRows(draft.parallax && draft.parallax.widget ? draft.parallax.widget.breathing : null),
+            h('div', { className: 'dsh-bg-hint' }, '组件层自己的一份呼吸，和 LOGO 层、背景层互不影响；幅度 0 = 完全静止。'),
             h('div', { className: 'dsh-bg-hint' }, '组件层跟随背景的缓慢漂移，视差强度和 LOGO 层是同一套数值——同样 100% 时两层走的距离一样多。关掉或者调到 0 就固定在摆放的位置上。组件的显隐 / 位置 / 缩放仍然用输入框旁那颗「组件编辑」按钮调。'));
         }
 
@@ -8227,26 +8452,35 @@ const VV_OPTIONS = [
                 ),
               ),
               h('div', {
-                className: 'dsh-menu-entry',
-                'data-active': node === 'menu' && !activePack ? '' : undefined,
-                role: 'button',
-                tabIndex: 0,
-                title: '全局菜单：右键在空白处按住 0.5 秒呼出',
-                onClick: () => {
-                  setPackId('base');
-                  setPackNode(null);
-                  setNode('menu');
-                },
-                onKeyDown: (event) => {
-                  if (event.key !== 'Enter' && event.key !== ' ') return;
-                  event.preventDefault();
-                  setPackId('base');
-                  setPackNode(null);
-                  setNode('menu');
-                },
+                className: 'dsh-menu-entry-wrap',
+                ref: menuEntryRef,
+                onPointerEnter: trackMenuEntryParallax,
+                onPointerMove: trackMenuEntryParallax,
+                onPointerLeave: restMenuEntryParallax,
               },
-                h('span', { className: 'dsh-menu-entry-icon' }, superMenuGlyph(22)),
-                h('span', { className: 'dsh-menu-entry-label' }, '全局菜单')),
+                h('span', { className: 'dsh-menu-entry-frame', 'aria-hidden': 'true' }),
+                h('div', {
+                  className: 'dsh-menu-entry',
+                  'data-active': node === 'menu' && !activePack ? '' : undefined,
+                  role: 'button',
+                  tabIndex: 0,
+                  title: '全局菜单：右键在空白处按住 0.5 秒呼出',
+                  onClick: () => {
+                    setPackId('base');
+                    setPackNode(null);
+                    setNode('menu');
+                  },
+                  onKeyDown: (event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    setPackId('base');
+                    setPackNode(null);
+                    setNode('menu');
+                  },
+                },
+                  h('span', { className: 'dsh-menu-entry-bar', 'aria-hidden': 'true' }),
+                  h('span', { className: 'dsh-menu-entry-icon' }, superMenuGlyph(24)),
+                  h('span', { className: 'dsh-menu-entry-label' }, '全局菜单'))),
               packs.length ? h(PackSwitch, {
                 options: packOptions,
                 value: packId,
@@ -8521,7 +8755,10 @@ const VV_OPTIONS = [
     /* 星期字母：直接套 vv 在 EXV.pptx 第一页右半边画的整套 A-Z 单线字母
        （44×72 格、统一高度 58、每格居中、线宽 4 与七段码同厚）。
        整套 26 个都留在包里，以后别处要用（PEAK / LIVE 这类角标）直接复用。 */
-    const SEG_LETTER_ORDER = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+    /* 字母集里补 0-9：同一套 44×72 单线格、同一线宽，笔画按七段的位置画成连线。
+       2026-12-03（第31棒）：引导里的 STEP 计数和剪贴板标题的槽位号都要求「数字也走字母集」，
+       所以放进同一张表——七段码那套（SevenDigit）还是留给时钟 / 余额这些读数。 */
+    const SEG_LETTER_ORDER = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
     const SEG_LETTER_STROKES = {
       A: [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 36.0]], [[41.2, 7.0], [41.2, 36.0]], [[2.8, 36.0], [41.2, 36.0]], [[2.8, 36.0], [2.8, 65.0]], [[41.2, 36.0], [41.2, 65.0]]],
       B: [[[2.8, 7.0], [2.8, 65.0]], [[2.8, 7.0], [31.1, 7.0]], [[2.8, 65.0], [41.2, 65.0]], [[41.2, 36.0], [41.2, 65.0]], [[41.2, 36.0], [2.8, 36.0]], [[31.1, 7.0], [31.1, 36.0]]],
@@ -8549,6 +8786,16 @@ const VV_OPTIONS = [
       X: [[[2.8, 7.0], [41.2, 65.0]], [[41.2, 7.0], [2.8, 65.0]]],
       Y: [[[2.8, 7.0], [2.9, 36.0]], [[41.2, 7.0], [41.2, 36.0]], [[2.9, 36.0], [41.2, 36.0]], [[22.0, 65.0], [22.0, 36.0]]],
       Z: [[[2.9, 7.0], [41.2, 7.0]], [[41.2, 7.0], [2.9, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      '0': [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      '1': [[[41.2, 7.0], [41.2, 65.0]]],
+      '2': [[[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 36.0]], [[41.2, 36.0], [2.8, 36.0]], [[2.8, 36.0], [2.8, 65.0]], [[2.8, 65.0], [41.2, 65.0]]],
+      '3': [[[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 65.0]], [[41.2, 65.0], [2.8, 65.0]], [[2.8, 36.0], [41.2, 36.0]]],
+      '4': [[[2.8, 7.0], [2.8, 36.0]], [[2.8, 36.0], [41.2, 36.0]], [[41.2, 7.0], [41.2, 65.0]]],
+      '5': [[[41.2, 7.0], [2.8, 7.0]], [[2.8, 7.0], [2.8, 36.0]], [[2.8, 36.0], [41.2, 36.0]], [[41.2, 36.0], [41.2, 65.0]], [[41.2, 65.0], [2.8, 65.0]]],
+      '6': [[[41.2, 7.0], [2.8, 7.0]], [[2.8, 7.0], [2.8, 65.0]], [[2.8, 65.0], [41.2, 65.0]], [[41.2, 65.0], [41.2, 36.0]], [[41.2, 36.0], [2.8, 36.0]]],
+      '7': [[[2.8, 7.0], [41.2, 7.0]], [[41.2, 7.0], [41.2, 65.0]]],
+      '8': [[[2.8, 7.0], [41.2, 7.0]], [[2.8, 7.0], [2.8, 65.0]], [[41.2, 7.0], [41.2, 65.0]], [[2.8, 65.0], [41.2, 65.0]], [[2.8, 36.0], [41.2, 36.0]]],
+      '9': [[[41.2, 65.0], [41.2, 7.0]], [[41.2, 7.0], [2.8, 7.0]], [[2.8, 7.0], [2.8, 36.0]], [[2.8, 36.0], [41.2, 36.0]], [[2.8, 65.0], [41.2, 65.0]]],
     };
     const SEG_LETTER_INDEX = SEG_LETTER_ORDER.reduce((map, letter, index) => { map[letter] = index; return map; }, {});
     const sevenLetterSprite = (() => {
@@ -11357,14 +11604,702 @@ const VV_OPTIONS = [
       return createPortal ? createPortal(overlay, document.body) : overlay;
     }
 
+    /* ---------------- 3.0 新手引导（第31棒 2026-12-02） ----------------
+       首次打开主题走一遍：开场弹窗 → 三小只 → 组件编辑 → 桌面模式 → 背景编辑 → 全局菜单 → 完成。
+       文案由 vv 定稿（_work/_onboarding-copy.txt）；英文（START / CONTINUE / COMPLETE / STEP）走
+       主题的 A-Z 字库，数字走七段。纯客户端行为：不进配置、不进预设，只在本机记一个「看过了」的标记。
+       原则：非阻塞（蒙版不吃指针事件，使用者可以真的去点被框住的控件）、随时可跳过、可重看。
+       默认按出厂预设走，但每一步都用「这一步现在是什么状态」判定：
+       比如时钟组件被关掉时，这一屏先引导把时钟打开，再继续拖。 */
+    const GUIDE_KEY = 'dsh-exv-guide.v1';
+    const GUIDE_TOTAL = 6;
+    const GUIDE_LINE_GAP = 12;
+    const GUIDE_STEPS = [
+      { id: 'hello', modal: true },
+      { id: 'tools', sel: '.dsh-tools', pad: 12 },
+      { id: 'widgets', sel: '[data-widget-id="clock"]', pad: 8 },
+      { id: 'desktop', sel: '[data-tool="desktop"]', pad: 8 },
+      { id: 'panel', sel: '[data-tool="panel"]', pad: 8 },
+      { id: 'menu', modal: true },
+      { id: 'done', modal: true, final: true },
+    ];
+    const GUIDE_COPY = {
+      hello: {
+        title: '轻量化引导',
+        body: '仅需寥寥几步即可快速上手,但真正的大量强力自定义功能还需自行探索.',
+        foot: '随时可跳过,背景编辑-其他-新手教程可再次查看',
+      },
+      tools: {
+        title: '主题包核心三大功能',
+        body: '输入框旁是主题的核心总控,几乎所有功能均在此进入.首先,我们尝试打开组件编辑模式,进行对桌面悬浮组件的改动',
+        hint: '点一下 "组件编辑".',
+      },
+      widgets: {
+        title: '每个组件均可自由编辑位置和大小',
+        body: '拖动改位置,右下角三角手柄调整大小,左上角恢复默认,右上角关闭.改动即时应用,再点一次组件编辑按钮以退出.',
+        hint: '把时钟拖一下,再退出组件编辑.',
+      },
+      widgetsOff: {
+        title: '先把时钟开出来',
+        body: '组件编辑列表里 "时钟" 现在是关着的.点一下把它打开,我们拿它当例子.',
+        hint: '打开 "时钟" 组件.',
+      },
+      desktop: {
+        title: '关闭主会话流的沉浸式壁纸模式',
+        body: '在屏幕后的鱼鱼专心工作时,尽情享受壁纸和交互本身,可当屏保和动态壁纸使用(以后万一主题包真有壁纸软件形态也说不定呢~)',
+        hint: '点一下 "桌面模式",看完再点一次关掉.',
+      },
+      panel: {
+        title: '二级目录,快速定位目标设置项',
+        body: '即时标记无需应用即可看到效果,而其他改动需要.',
+        hint: '点开 "背景编辑" 看一眼,看完关掉它再继续.',
+        extra: '左下方滑块是增强包,与本体设置隔离',
+      },
+      menu: {
+        title: '右键半秒空白处,享受极致效率',
+        body: '在空白处按住右键 0.5 秒,展开九宫格,所有 8 格均可自定义.',
+        hint: '呼出一次',
+      },
+      done: {
+        head: '轻量化引导完成',
+        tail: 'vv和他的鱼鱼同事祝你使用愉快,有bug欢迎去插件介绍末尾找联系方式私信vv或直接提交issue~',
+        body: '剩下的请自行探索.重看:背景编辑-其他-新手教程.',
+        sign: '组织,此致.敬礼.',
+      },
+    };
+    const guideSeen = () => {
+      try {
+        const raw = window.localStorage.getItem(GUIDE_KEY);
+        if (!raw) return false;
+        const value = JSON.parse(raw);
+        return Boolean(value && value.done);
+      } catch (error) { return false; }
+    };
+    const guideMarkSeen = () => {
+      try { window.localStorage.setItem(GUIDE_KEY, JSON.stringify({ done: true, at: new Date().toISOString() })); } catch (error) { /* ignore */ }
+    };
+    const guideClearSeen = () => {
+      try { window.localStorage.removeItem(GUIDE_KEY); } catch (error) { /* ignore */ }
+    };
+    const guideMenuOpen = () => Boolean(document.querySelector('.dsh-super-overlay[data-state="in"]'));
+    const guideCloseMenu = () => {
+      if (!guideMenuOpen()) return;
+      try {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+      } catch (error) { /* ignore */ }
+    };
+    /* 引导用的 A-Z 字库雪碧图：和 HUD 共用同一套笔画数据，但线更粗——原来 4/44 的线宽
+       缩到 9~11px 高只剩 0.9px，2K 上好几笔看着就断了。颜色跟主色，换色卡会重画。 */
+    const guideLetterSprite = (() => {
+      let cached;
+      let cachedAccent = null;
+      return () => {
+        if (cached !== undefined && cachedAccent === accentNow) return cached;
+        cachedAccent = accentNow;
+        cached = null;
+        try {
+          const SCALE = 3;
+          const CELL_W = 44;
+          const CELL_H = 72;
+          const canvas = document.createElement('canvas');
+          canvas.width = CELL_W * SEG_LETTER_ORDER.length * SCALE;
+          canvas.height = CELL_H * SCALE;
+          const context = canvas.getContext('2d');
+          if (!context) return cached;
+          context.lineWidth = 6.4 * SCALE;
+          context.lineCap = 'square';
+          context.lineJoin = 'miter';
+          context.shadowColor = accentRgba(0.9);
+          context.shadowBlur = 3.5 * SCALE;
+          context.strokeStyle = accentCss();
+          SEG_LETTER_ORDER.forEach((letter, index) => {
+            context.save();
+            context.translate(index * CELL_W * SCALE, 0);
+            (SEG_LETTER_STROKES[letter] || []).forEach((points) => {
+              context.beginPath();
+              points.forEach(([x, y], i) => (i === 0 ? context.moveTo(x * SCALE, y * SCALE) : context.lineTo(x * SCALE, y * SCALE)));
+              context.stroke();
+            });
+            context.restore();
+          });
+          cached = canvas.toDataURL('image/png');
+        } catch (error) {
+          cached = null;
+        }
+        return cached;
+      };
+    })();
+    function GuideLetters({ text, w = 11, h: height = 18 }) {
+      const sprite = guideLetterSprite();
+      const cells = [...String(text)].map((letter, index) => {
+        if (letter === ' ') {
+          return h('span', { key: 'sp' + index, className: 'dsh-guide-led-space', style: { width: Math.round(w * 1.2) + 'px' } });
+        }
+        const cell = SEG_LETTER_INDEX[letter];
+        if (cell === undefined) return null;
+        return h('span', {
+          key: letter + index,
+          className: 'dsh-seg',
+          style: {
+            width: w + 'px',
+            height: height + 'px',
+            backgroundImage: sprite ? 'url(' + sprite + ')' : undefined,
+            backgroundSize: (w * SEG_LETTER_ORDER.length) + 'px ' + height + 'px',
+            backgroundPosition: (-cell * w) + 'px 0',
+            backgroundRepeat: 'no-repeat',
+          },
+        });
+      });
+      return h('div', { className: 'dsh-seven dsh-guide-led' }, cells);
+    }
+    /* STEP_x/6 那行：字母走 A-Z 字库，数字走七段。
+       GuideLetters 没有 hook，这里直接调用（而不是当组件交给 React），
+       这样字库万一出问题会被自己兜住、退回纯文本，不会把整个引导拖没。 */
+    const guideLed = (text, w, h) => {
+      try {
+        return GuideLetters({ text, w: w || 11, h: h || 18 });
+      } catch (error) {
+        guideDiag('letters', { message: String((error && error.message) || error) });
+        return h('span', { className: 'dsh-guide-led-fallback' }, String(text));
+      }
+    };
+    /* STEP n 那行：字母和数字都走 A-Z 字库（0-9 已并进同一张表），不再用七段码 */
+    const guideCount = (current) => h('span', { className: 'dsh-guide-led' },
+      guideLed('STEP ' + current, 10, 16));
+    /* 完成卡最后一行：把 "EXTERVENTION" 换成 LOGO 里的字标（和背景自定义里 text 那份是同一份矢量） */
+    const guideLogoMark = (width) => {
+      const spec = LOGO_VECTOR.text || LOGO_VECTOR.default;
+      const box = String(spec.vb || '0 0 1000 1000').split(' ').map(Number);
+      const ratio = box[2] > 0 && box[3] > 0 ? box[3] / box[2] : 0.125;
+      const parts = [];
+      (spec.fills || []).forEach((d, index) => parts.push(h('path', { key: 'f' + index, d, fill: 'currentColor' })));
+      (spec.strokes || []).forEach((pair, index) => parts.push(h('path', {
+        key: 's' + index,
+        d: pair[0],
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: String(pair[1]),
+        strokeLinecap: 'round',
+      })));
+      return h('svg', {
+        viewBox: spec.vb,
+        width: String(Math.round(width * 10) / 10),
+        height: String(Math.round(width * ratio * 10) / 10),
+        'aria-label': 'EXTERVENTION',
+      }, parts);
+    };
+
+    /* 引导是唯一一块「渲染期一抛就整页白屏」的新代码，所以外面套错误边界；
+       但边界一旦咬死就再也不渲染了，所以每次启动用新的 key 重新挂，
+       并且把错误原文既写进 localStorage、也直接打在屏幕上（方便报给我）。 */
+    const guideDiag = (stage, extra) => {
+      try {
+        window.localStorage.setItem('dsh-exv-guide.diag.v1', JSON.stringify(Object.assign({
+          at: new Date().toISOString(),
+          stage,
+        }, extra || {})));
+      } catch (error) { /* ignore */ }
+    };
+    class GuideBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { bad: false };
+      }
+
+      static getDerivedStateFromError() {
+        return { bad: true };
+      }
+
+      componentDidCatch(error) {
+        const message = String((error && error.message) || error);
+        guideDiag('error', { message, stack: String((error && error.stack) || '').slice(0, 900) });
+        try { console.error('[dsh-exv] guide failed', error); } catch (ignored) { /* ignore */ }
+        try {
+          const box = document.createElement('div');
+          box.setAttribute('data-dsh-guide-error', '');
+          box.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483100;'
+            + 'padding:10px 16px;background:rgba(48,4,4,.96);border:1px solid #ff5a4a;color:#ffb3aa;'
+            + 'font:12px/1.7 Consolas,monospace;max-width:70vw;white-space:pre-wrap;pointer-events:none;';
+          box.textContent = '新手引导出错: ' + message;
+          document.body.appendChild(box);
+          window.setTimeout(() => { if (box.parentNode) box.parentNode.removeChild(box); }, 12000);
+        } catch (ignored) { /* ignore */ }
+      }
+
+      render() {
+        return this.state.bad ? null : this.props.children;
+      }
+    }
+
+    function ThemeGuide({ open, onClose, editing, setEditing, panelOpen, setPanelOpen, desktopOpen, setDesktop, hiddenWidgets, setWidgetHidden, hasVisual }) {
+      const active = Boolean(open);
+      const [index, setIndex] = React.useState(0);
+      const [spotOn, setSpotOn] = React.useState(false);
+      const [fadeOut, setFadeOut] = React.useState(false);
+      const holeRef = React.useRef(null);
+      const cardRef = React.useRef(null);
+      /* 四块蒙版 + 四条十字线（用 ref 直写样式，不走 React 状态，指针跟着靶走才不抖） */
+      const dimTopRef = React.useRef(null);
+      const dimBottomRef = React.useRef(null);
+      const dimLeftRef = React.useRef(null);
+      const dimRightRef = React.useRef(null);
+      const lineUpRef = React.useRef(null);
+      const lineDownRef = React.useRef(null);
+      const lineLeftRef = React.useRef(null);
+      const lineRightRef = React.useRef(null);
+      const cur = React.useRef({ x: 0, y: 0, w: 0, h: 0, ready: false, at: 0 });
+      const measured = React.useRef({ el: null, index: -1, w: 326, h: 220 });
+      const spotRef = React.useRef(false);
+      const fadeRef = React.useRef(false);
+      const moved = React.useRef(false);
+      const drag = React.useRef(null);
+      const escGuard = React.useRef(0);
+      const api = React.useRef({ next: () => {}, back: () => {}, skip: () => {} });
+      const live = React.useRef({});
+      live.current = {
+        index, editing, setEditing, panelOpen, setPanelOpen, desktopOpen, setDesktop,
+        hiddenWidgets: hiddenWidgets || [], setWidgetHidden, hasVisual,
+      };
+      const clockHidden = (hiddenWidgets || []).indexOf('clock') >= 0;
+
+      const closeExtras = () => {
+        const now = live.current;
+        try { if (now.setEditing) now.setEditing(false); } catch (error) { /* ignore */ }
+        try { if (now.setPanelOpen) now.setPanelOpen(false); } catch (error) { /* ignore */ }
+        try { if (now.setDesktop) now.setDesktop(false); } catch (error) { /* ignore */ }
+      };
+      const begin = () => {
+        closeExtras();
+        moved.current = false;
+        drag.current = null;
+        cur.current.ready = false;
+        escGuard.current = 0;
+        setIndex(0);
+        setFadeOut(false);
+      };
+      const finish = () => {
+        closeExtras();
+        guideMarkSeen();
+        if (typeof onClose === 'function') onClose();
+      };
+      const advance = () => {
+        const now = live.current;
+        const id = (GUIDE_STEPS[now.index] || GUIDE_STEPS[0]).id;
+        if (id === 'hello') { setIndex(1); return; }
+        if (id === 'done') { finish(); return; }
+        /* 离场时把这一步打开的东西收掉：下一屏的靶不能被自己的面板挡住 */
+        if (id === 'widgets') { try { now.setEditing(false); } catch (error) { /* ignore */ } }
+        if (id === 'desktop') { try { now.setDesktop(false); } catch (error) { /* ignore */ } }
+        if (id === 'panel') { try { now.setPanelOpen(false); } catch (error) { /* ignore */ } }
+        if (id === 'menu') { escGuard.current = Date.now() + 500; guideCloseMenu(); }
+        setIndex(Math.min(GUIDE_STEPS.length - 1, now.index + 1));
+      };
+      api.current = { next: advance, skip: finish };
+
+      /* open 从 false 变 true：把上一轮的状态清干净，从第 0 屏重来 */
+      React.useEffect(() => {
+        if (!open) return;
+        begin();
+        setSpotOn(false);
+        spotRef.current = false;
+        fadeRef.current = false;
+        guideDiag('open');
+      }, [open]);
+
+      /* 拖拽检测：在时钟卡上按下并移动 18px 以上，算完成「拖一下」 */
+      React.useEffect(() => {
+        if (!active) return undefined;
+        const onDown = (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target || target.closest('.dsh-guide')) return;
+          if (target.closest('[data-widget-id="clock"]')) drag.current = { x: event.clientX, y: event.clientY, on: true };
+        };
+        const onMove = (event) => {
+          const state = drag.current;
+          if (!state || !state.on) return;
+          if (Math.abs(event.clientX - state.x) + Math.abs(event.clientY - state.y) > 18) moved.current = true;
+        };
+        const onUp = () => { if (drag.current) drag.current.on = false; };
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('pointermove', onMove, true);
+        document.addEventListener('pointerup', onUp, true);
+        return () => {
+          document.removeEventListener('pointerdown', onDown, true);
+          document.removeEventListener('pointermove', onMove, true);
+          document.removeEventListener('pointerup', onUp, true);
+        };
+      }, [active]);
+
+      /* Esc = 跳过。呼出全局菜单那一步用它关菜单，所以那一下要放行 */
+      React.useEffect(() => {
+        if (!active) return undefined;
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return;
+          if (Date.now() < escGuard.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          finish();
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+      }, [active]);
+
+      /* 过关检测：进这一屏时先记一份基线，只有「没做到 → 做到」才自动进下一屏，
+         这样从后面退回上一屏时不会立刻又跳走。 */
+      React.useEffect(() => {
+        if (!active) return undefined;
+        const step = GUIDE_STEPS[index];
+        if (!step || step.modal) return undefined;
+        /* 组件编辑 / 桌面模式 / 背景编辑三屏是「自己打开 → 自己关掉」才算过：
+           vv 2026-12-02 定的，不能替他关。所以要记住「有没有真的打开过」，
+           关掉的那一刻才判完成；没打开过就一直等。 */
+        let opened = false;
+        const stateOf = () => {
+          const now = live.current;
+          switch (step.id) {
+            case 'tools': return Boolean(now.editing);
+            case 'widgets': return Boolean(now.editing);
+            case 'desktop': return Boolean(now.desktopOpen);
+            case 'panel': return Boolean(now.panelOpen);
+            case 'menu': return guideMenuOpen();
+            default: return false;
+          }
+        };
+        const evaluate = () => {
+          const open = stateOf();
+          if (open) opened = true;
+          switch (step.id) {
+            case 'tools': return open;
+            case 'widgets': return moved.current && !open;
+            case 'desktop': return opened && !open;
+            case 'panel': return opened && !open;
+            case 'menu': return open;
+            default: return false;
+          }
+        };
+        const baseline = evaluate();
+        let stopped = false;
+        let hold = 0;
+        const timer = window.setInterval(() => {
+          if (stopped || hold) return;
+          if (baseline) return;
+          if (!evaluate()) return;
+          hold = window.setTimeout(() => { if (!stopped) api.current.next(); }, 650);
+        }, 160);
+        return () => {
+          stopped = true;
+          window.clearInterval(timer);
+          window.clearTimeout(hold);
+        };
+      }, [active, index, clockHidden]);
+
+      /* 蒙版 + 卡片：一条 rAF 同时做「洞的平滑追随 / 与靶的贴合」和「卡片避让」 */
+      React.useEffect(() => {
+        if (!active) return undefined;
+        let stopped = false;
+        let raf = 0;
+        let last = 0;
+        const wroteCard = { x: NaN, y: NaN };
+        let wroteSig = '';
+        const put = (el, l, t, w, h) => {
+          if (!el) return;
+          el.style.left = l.toFixed(1) + 'px';
+          el.style.top = t.toFixed(1) + 'px';
+          el.style.width = Math.max(0, w).toFixed(1) + 'px';
+          el.style.height = Math.max(0, h).toFixed(1) + 'px';
+        };
+        const frame = (now) => {
+          if (stopped) return;
+          const step = GUIDE_STEPS[live.current.index] || GUIDE_STEPS[0];
+          const state = live.current;
+          let goal = null;
+          if (!step.modal) {
+            let el = null;
+            if (step.id === 'widgets' && state.hiddenWidgets.indexOf('clock') < 0) {
+              el = document.querySelector('[data-widget-id="clock"]');
+            } else if (step.id === 'widgets') {
+              el = [...document.querySelectorAll('.dsh-widget-list-row')].find((node) => String(node.textContent || '').indexOf('时钟') >= 0) || null;
+            } else {
+              el = document.querySelector(step.sel);
+            }
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width > 1 && rect.height > 1) {
+                const pad = step.pad || 8;
+                goal = { x: rect.left - pad, y: rect.top - pad, w: rect.width + pad * 2, h: rect.height + pad * 2 };
+              }
+            }
+          }
+          const dt = last ? Math.min(64, now - last) : 16;
+          last = now;
+          const k = 1 - Math.exp(-dt / 78);
+          const current = cur.current;
+          const vw0 = window.innerWidth;
+          const vh0 = window.innerHeight;
+          const target = goal || { x: vw0 / 2, y: vh0 / 2, w: 0, h: 0 };
+          if (!current.ready) {
+            Object.assign(current, target);
+            current.ready = true;
+          } else {
+            current.x += (target.x - current.x) * k;
+            current.y += (target.y - current.y) * k;
+            current.w += (target.w - current.w) * k;
+            current.h += (target.h - current.h) * k;
+          }
+          const hx = Math.max(0, current.x);
+          const hy = Math.max(0, current.y);
+          const hw = Math.max(0, Math.min(current.w, vw0 - hx));
+          const hh = Math.max(0, Math.min(current.h, vh0 - hy));
+          const cx = hx + hw / 2;
+          const cy = hy + hh / 2;
+          /* 只在真的变化时写样式：追随收敛之后不再每帧触发重绘 */
+          const sig = [hx, hy, hw, hh].map((value) => Math.round(value * 10) / 10).join(',');
+          if (sig !== wroteSig) {
+            wroteSig = sig;
+            put(holeRef.current, hx, hy, hw, hh);
+            /* 四块板围着洞铺：左右整高、上下只盖洞宽，严丝合缝不叠色 */
+            put(dimLeftRef.current, 0, 0, hx, vh0);
+            put(dimRightRef.current, hx + hw, 0, vw0 - hx - hw, vh0);
+            put(dimTopRef.current, hx, 0, hw, hy);
+            put(dimBottomRef.current, hx, hy + hh, hw, vh0 - hy - hh);
+            /* 十字线：从洞的四边往外拉，离边框留 gap，不接上框 */
+            put(lineUpRef.current, cx - 0.5, 0, 1, Math.max(0, hy - GUIDE_LINE_GAP));
+            put(lineDownRef.current, cx - 0.5, hy + hh + GUIDE_LINE_GAP, 1, Math.max(0, vh0 - (hy + hh + GUIDE_LINE_GAP)));
+            put(lineLeftRef.current, 0, cy - 0.5, Math.max(0, hx - GUIDE_LINE_GAP), 1);
+            put(lineRightRef.current, hx + hw + GUIDE_LINE_GAP, cy - 0.5, Math.max(0, vw0 - (hx + hw + GUIDE_LINE_GAP)), 1);
+          }
+          const wantSpot = Boolean(goal);
+          if (wantSpot !== spotRef.current) { spotRef.current = wantSpot; setSpotOn(wantSpot); }
+          /* 全局菜单自己有一层 70% 蒙版，比这一层还高；它开着的时候先把我们的蒙版隐掉，
+             让人看清楚刚呼出来的九宫格 */
+          const wantFade = guideMenuOpen();
+          if (wantFade !== fadeRef.current) { fadeRef.current = wantFade; setFadeOut(wantFade); }
+          const card = cardRef.current;
+          if (card) {
+            if (measured.current.el !== card || measured.current.index !== state.index) {
+              measured.current = { el: card, index: state.index, w: card.offsetWidth, h: card.offsetHeight };
+            }
+            const size = measured.current;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            let x = (vw - size.w) / 2;
+            let y = (vh - size.h) / 2;
+            if (goal) {
+              const gap = 18;
+              if (goal.x + goal.w + gap + size.w <= vw - 16) {
+                x = goal.x + goal.w + gap;
+                y = goal.y + goal.h / 2 - size.h / 2;
+              } else if (goal.x - gap - size.w >= 16) {
+                x = goal.x - gap - size.w;
+                y = goal.y + goal.h / 2 - size.h / 2;
+              } else if (goal.y + goal.h + gap + size.h <= vh - 16) {
+                x = goal.x + goal.w / 2 - size.w / 2;
+                y = goal.y + goal.h + gap;
+              } else {
+                x = goal.x + goal.w / 2 - size.w / 2;
+                y = goal.y - gap - size.h;
+              }
+            }
+            x = Math.min(Math.max(12, x), Math.max(12, vw - size.w - 12));
+            y = Math.min(Math.max(34, y), Math.max(34, vh - size.h - 12));
+            const rx = Math.round(x);
+            const ry = Math.round(y);
+            if (rx !== wroteCard.x || ry !== wroteCard.y) {
+              wroteCard.x = rx;
+              wroteCard.y = ry;
+              card.style.left = rx + 'px';
+              card.style.top = ry + 'px';
+            }
+          }
+          raf = window.requestAnimationFrame(frame);
+        };
+        raf = window.requestAnimationFrame(frame);
+        return () => { stopped = true; window.cancelAnimationFrame(raf); };
+      }, [active, index, clockHidden]);
+
+      if (!active) return null;
+      const step = GUIDE_STEPS[index] || GUIDE_STEPS[0];
+      const id = step.id;
+      const variant = id === 'widgets' && clockHidden ? 'widgetsOff' : id;
+      const copy = GUIDE_COPY[variant] || GUIDE_COPY[id] || {};
+      const stepNumber = Math.max(1, Math.min(GUIDE_TOTAL, index));
+
+      const introCard = h(React.Fragment, null,
+        h('div', { className: 'dsh-guide-led-guide' }, guideLed('EXTERVENTION THEME', 14, 23)),
+        h('div', { className: 'dsh-guide-title' }, copy.title),
+        h('div', { className: 'dsh-guide-body' }, copy.body),
+        h('div', { className: 'dsh-guide-foot-note' }, copy.foot),
+        /* 和完成卡一样的嵌入式条：卡片最下面一整条，左右各一半 */
+        h('div', { className: 'dsh-guide-split' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-guide-embed',
+            'data-primary': '',
+            onClick: advance,
+          }, guideLed('START')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-guide-embed',
+            onClick: finish,
+          }, guideLed('SKIP'))));
+
+      const spotCard = h(React.Fragment, null,
+        h('div', { className: 'dsh-guide-head' },
+          h('div', { className: 'dsh-guide-eyebrow' }, guideCount(stepNumber)),
+          h('span', { className: 'dsh-guide-rule' })),
+        h('div', { className: 'dsh-guide-title' }, copy.title),
+        h('div', { className: 'dsh-guide-body' }, copy.body),
+        id === 'panel' && hasVisual
+          ? h('div', { className: 'dsh-guide-body dsh-guide-body-sub' }, copy.extra)
+          : null,
+        h('div', { className: 'dsh-guide-hint' }, copy.hint),
+        h('div', { className: 'dsh-guide-foot' },
+          h('span', { className: 'dsh-guide-note' }, '随时可跳过'),
+          h('div', { className: 'dsh-guide-actions' },
+            h('button', { type: 'button', className: 'dsh-guide-btn dsh-guide-btn-next', 'data-primary': '', onClick: advance },
+              guideLed('NEXT', 9, 15),
+              h('span', { className: 'dsh-guide-next-arrow' }, '>')))));
+
+      const finalCard = h(React.Fragment, null,
+        h('div', { className: 'dsh-guide-tick', 'aria-hidden': 'true' },
+          h('svg', { viewBox: '0 0 76 76' }, h('path', { d: 'M18 39 L32 54 L58 24' }))),
+        h('div', { className: 'dsh-guide-eyebrow dsh-guide-eyebrow-center' }, guideCount(GUIDE_TOTAL)),
+        h('div', { className: 'dsh-guide-title dsh-guide-title-final' }, copy.head),
+        h('div', { className: 'dsh-guide-tail' }, copy.tail),
+        h('div', { className: 'dsh-guide-body' }, copy.body),
+        h('div', { className: 'dsh-guide-signoff' },
+          guideLogoMark(200),
+          h('span', null, copy.sign)),
+        /* 嵌入式按钮：卡片最下面一整条都是按钮，没有左侧亮线，只留悬停高亮 */
+        h('button', {
+          type: 'button',
+          className: 'dsh-guide-embed',
+          onClick: finish,
+        }, guideLed('COMPLETE')));
+
+      const card = h('div', {
+        className: 'dsh-guide-card',
+        key: 'card-' + index + '-' + (clockHidden ? 'h' : 'v'),
+        ref: cardRef,
+        'data-final': step.final ? '' : undefined,
+        'data-intro': id === 'hello' ? '' : undefined,
+        role: 'dialog',
+        'aria-label': '新手引导',
+      },
+        h('span', { className: 'dsh-guide-cmark', 'data-c': 'tl', 'aria-hidden': 'true' }),
+        h('span', { className: 'dsh-guide-cmark', 'data-c': 'tr', 'aria-hidden': 'true' }),
+        h('span', { className: 'dsh-guide-cmark', 'data-c': 'bl', 'aria-hidden': 'true' }),
+        h('span', { className: 'dsh-guide-cmark', 'data-c': 'br', 'aria-hidden': 'true' }),
+        id === 'hello' ? introCard : null,
+        id === 'done' ? finalCard : null,
+        id === 'hello' || id === 'done' ? null : spotCard,
+        /* 第 0 屏和最后一屏不要右上角那颗：第 0 屏已经有 SKIP 按钮了 */
+        (id === 'hello' || step.final) ? null : h('button', { type: 'button', className: 'dsh-guide-skip', onClick: finish }, '跳过教程>>>'));
+
+      const node = h('div', {
+        className: 'dsh-guide',
+        'data-spot': spotOn ? '1' : undefined,
+        'data-fade': fadeOut ? '' : undefined,
+      },
+        h('div', { className: 'dsh-guide-dim', ref: dimTopRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-dim', ref: dimBottomRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-dim', ref: dimLeftRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-dim', ref: dimRightRef, 'aria-hidden': 'true' }),
+        h('div', {
+          className: 'dsh-guide-hole',
+          ref: holeRef,
+          'aria-hidden': 'true',
+        },
+          h('span', { className: 'dsh-guide-mark', 'data-c': 'tl' }),
+          h('span', { className: 'dsh-guide-mark', 'data-c': 'tr' }),
+          h('span', { className: 'dsh-guide-mark', 'data-c': 'bl' }),
+          h('span', { className: 'dsh-guide-mark', 'data-c': 'br' })),
+        h('div', { className: 'dsh-guide-line', ref: lineUpRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-line', ref: lineDownRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-line', ref: lineLeftRef, 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-guide-line', ref: lineRightRef, 'aria-hidden': 'true' }),
+        card);
+      return createPortal ? createPortal(node, document.body) : node;
+    }
+
     function ThemeEnhancer() {
       const [dividerLeft, setDividerLeft] = React.useState(null);
       const [editing, setEditing] = React.useState(false);
       const [panelOpen, setPanelOpen] = React.useState(false);
       const [desktopOpen, setDesktopOpen] = React.useState(false);
+      /* 3.0 新手引导：开关放在 client 这一层（不跟着引导组件一起生死）。引导组件自己渲染出错、
+         被错误边界咬死时，设置页那颗「重新观看」仍然能重新起一轮（guideRun 换 key 重挂）。 */
+      const [guideOpen, setGuideOpen] = React.useState(false);
+      const [guideRun, setGuideRun] = React.useState(0);
+      const startGuide = () => {
+        setGuideRun((value) => value + 1);
+        setGuideOpen(true);
+      };
       const [toolsAutoRetract, setToolsAutoRetract] = React.useState(isToolsAutoRetract);
       const [hintMuted, setHintMuted] = React.useState(false);
       React.useEffect(() => subscribeToolsAutoRetract(setToolsAutoRetract), []);
+      /* 自动开局（众生平等）：没有「看过了」标记时，等界面真的就绪再开。
+         宿主的欢迎 / 预览版弹窗也是 role=dialog，只认「真的挡在屏幕上、够大」的那一个；
+         6 秒后连它也不等了。 */
+      React.useEffect(() => {
+        if (guideSeen()) return undefined;
+        let cancelled = false;
+        let timer = 0;
+        let delay = 0;
+        const startedAt = Date.now();
+        const bigDialogOpen = () => {
+          let list = null;
+          try { list = document.querySelectorAll('[role="dialog"]'); } catch (error) { return false; }
+          for (let i = 0; i < list.length; i += 1) {
+            const el = list[i];
+            if (!el || (el.closest && el.closest('.dsh-guide'))) continue;
+            let rect = null;
+            try { rect = el.getBoundingClientRect(); } catch (error) { continue; }
+            if (!rect || rect.width < 280 || rect.height < 160) continue;
+            if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+            let style = null;
+            try { style = window.getComputedStyle(el); } catch (error) { style = null; }
+            if (style && (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) < 0.2)) continue;
+            return true;
+          }
+          return false;
+        };
+        const gate = (force) => {
+          if (!force && bigDialogOpen()) return 'dialog';
+          if (window.__DSH_EXV_BOOT_ACTIVE__) return 'boot-active';
+          if (document.querySelector('[data-dsh-exv-boot]')) return 'boot-node';
+          if (!document.querySelector('[data-tool="widgets"]')) return 'tools';
+          return 'ready';
+        };
+        /* 每一道门只记一次（写进 dsh-exv-guide.diag.v1），以后自动开局再出问题，
+           直接读这个键就知道卡在哪一步，不用再猜。 */
+        let lastGate = '';
+        const poll = () => {
+          if (cancelled) return;
+          const elapsed = Date.now() - startedAt;
+          if (elapsed > 120000) { guideDiag('giveup', { elapsed }); return; }
+          const why = gate(elapsed > 6000);
+          if (why !== lastGate) { lastGate = why; guideDiag('wait', { reason: why, elapsed }); }
+          if (why !== 'ready') { timer = window.setTimeout(poll, 400); return; }
+          delay = window.setTimeout(() => { if (!cancelled) { guideDiag('auto'); startGuide(); } }, 900);
+        };
+        poll();
+        return () => {
+          cancelled = true;
+          window.clearTimeout(timer);
+          window.clearTimeout(delay);
+        };
+      }, []);
+      /* 设置页 / 以后的功能池都只认这一个口子；它挂在 client 层，不随引导组件卸载 */
+      React.useEffect(() => {
+        window.__DSH_EXV_GUIDE__ = {
+          start: () => { guideDiag('start'); startGuide(); },
+          reset: () => { guideClearSeen(); guideDiag('start'); startGuide(); },
+          seen: () => guideSeen(),
+        };
+        guideDiag('api');
+        return () => { try { delete window.__DSH_EXV_GUIDE__; } catch (error) { /* ignore */ } };
+      }, []);
       /* 2.7.1：三小只的大小与位置（配置里，随预设走） */
       const TOOLS_DEFAULT_CFG = { size: 100, mode: 'follow', corner: 'tr', margin: 10 };
       const [toolsCfg, setToolsCfg] = React.useState(() => {
@@ -12900,6 +13835,7 @@ const VV_OPTIONS = [
           h('button', {
             type: 'button',
             className: 'dsh-tool',
+            'data-tool': 'widgets',
             'data-active': editing ? '' : undefined,
             onPointerDown: muteToolHint,
             onClick: () => {
@@ -12915,6 +13851,7 @@ const VV_OPTIONS = [
           h('button', {
             type: 'button',
             className: 'dsh-tool',
+            'data-tool': 'panel',
             'data-active': panelOpen ? '' : undefined,
             onPointerDown: muteToolHint,
             onClick: () => {
@@ -12931,6 +13868,7 @@ const VV_OPTIONS = [
             h('button', {
               type: 'button',
               className: 'dsh-tool',
+              'data-tool': 'desktop',
               'data-active': desktopOpen ? '' : undefined,
               onPointerDown: muteToolHint,
               onClick: () => {
@@ -13072,7 +14010,7 @@ const VV_OPTIONS = [
           },
             h('div', { className: 'dsh-clip-head' },
               h(SevenLetters, { text: 'CLIP', w: 9, h: 15 }),
-              h(SevenDigit, { value: String(slotIndex + 1), size: [9, 15], dim: true })),
+              h(SevenLetters, { text: String(slotIndex + 1), w: 9, h: 15 })),
             hasContent ? h('div', {
               className: 'dsh-clip-body',
               'data-kind': slot.kind,
@@ -13237,6 +14175,22 @@ const VV_OPTIONS = [
         floating,
         floatNode,
         h(SuperMenu, { key: 'super-menu' }),
+        h(GuideBoundary, { key: 'theme-guide-' + guideRun },
+          h(ThemeGuide, {
+            open: guideOpen,
+            onClose: () => setGuideOpen(false),
+            editing,
+            setEditing,
+            panelOpen,
+            setPanelOpen,
+            desktopOpen,
+            setDesktop: applyDesktopMode,
+            hiddenWidgets,
+            setWidgetHidden,
+            hasVisual: (() => {
+              try { return readVisualPacks().length > 0; } catch (error) { return false; }
+            })(),
+          })),
         panelOpen ? h(BackgroundEditor, { store: window.__DSH_EXV__, onClose: () => setPanelOpen(false) }) : null,
       );
     }

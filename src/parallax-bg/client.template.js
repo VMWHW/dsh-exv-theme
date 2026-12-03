@@ -122,7 +122,7 @@ const THEME_DEFAULTS = {
         grid: { enabled: true, strength: 100 },
         logos: { enabled: true, strength: 100 },
         vv: { enabled: true, strength: 100 },
-        widget: { enabled: true, strength: 100 },
+        widget: { enabled: true, strength: 100, breathing: { enabled: true, amplitude: 12 } },
       },
       /* 2.7.1：三小只（输入框旁的工具按钮）：大小、跟随/固定两种模式、固定时的角落与边距 */
       tools: { size: 100, mode: 'follow', corner: 'tr', margin: 10 },
@@ -380,19 +380,22 @@ const THEME_DEFAULTS = {
       /* 2.7.1：每层一份「鼠标视差」开关 + 强度（百分比，100 = 该层的原始位移）
          2.8.1：组件层和 LOGO 层同一套数值（基准 18px、0–200%），位移量一致 */
       const parallax = themeGroup(raw, 'parallax');
-      const parallaxLayer = (name) => {
+      const parallaxLayer = (name, withBreathing) => {
         const source = parallax[name] && typeof parallax[name] === 'object' ? parallax[name] : {};
-        return {
+        const layer = {
           enabled: source.enabled !== false,
           strength: Math.round(themeNumber(source.strength, 0, 200, 100)),
         };
+        /* 3.0：只有组件层多一份位移呼吸；老配置 / 老预设没有这个键时按「开、12」补上 */
+        if (withBreathing) layer.breathing = breathing(source.breathing);
+        return layer;
       };
       out.parallax = {
         bg: parallaxLayer('bg'),
         grid: parallaxLayer('grid'),
         logos: parallaxLayer('logos'),
         vv: parallaxLayer('vv'),
-        widget: parallaxLayer('widget'),
+        widget: parallaxLayer('widget', true),
       };
       /* 2.7.1：三小只：大小 60–160%，跟随输入框或固定到某个角落（边距是基准值，按窗口短边百分比换算） */
       const tools = themeGroup(raw, 'tools');
@@ -3277,18 +3280,18 @@ const THEME_DEFAULTS = {
           node.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
         }
         /* 组件层：用自己的开关 + 强度直接跟鼠标（独立于 LOGO 层），
-           再叠上 LOGO 层的呼吸位移（组件层没有单独的呼吸设置）。
-           2.7.1 修：以前这份位移是从 LOGO 层缩放来的，LOGO 视差关掉就整层失效。 */
+           呼吸也用自己那份（3.0 从 LOGO 层拆出来，以前是借 logos.breathing）。 */
         const widgetOn = nodeLayerEnabled(parallaxConfig, 'widget');
         const widgetStrength = (PARALLAX_BASE.widget * layerPercent(parallaxConfig, 'widget')) / 100;
         const widgetTargetX = widgetOn ? targetX * widgetStrength : 0;
         const widgetTargetY = widgetOn ? targetY * widgetStrength : 0;
         widgetX += (widgetTargetX - widgetX) * 0.09;
         widgetY += (widgetTargetY - widgetY) * 0.09;
-        const logosBreathing = config && config.logos ? config.logos.breathing : null;
-        const logosAmplitude = !logosBreathing || logosBreathing.enabled === false ? 0 : logosBreathing.amplitude;
-        const widgetBreatheX = Math.sin(time * 0.22) * logosAmplitude;
-        const widgetBreatheY = Math.cos(time * 0.27) * logosAmplitude * (8 / 12);
+        const widgetCfg = config && config.parallax ? config.parallax.widget : null;
+        const widgetBreathing = widgetCfg ? widgetCfg.breathing : null;
+        const widgetAmplitude = !widgetBreathing || widgetBreathing.enabled === false ? 0 : widgetBreathing.amplitude;
+        const widgetBreatheX = Math.sin(time * 0.22) * widgetAmplitude;
+        const widgetBreatheY = Math.cos(time * 0.27) * widgetAmplitude * (8 / 12);
         window.__dshWidgetMotion = { x: -(widgetX + widgetBreatheX), y: -(widgetY + widgetBreatheY) };
         } catch (error) {
           /* 单帧异常不能杀死背景循环 */

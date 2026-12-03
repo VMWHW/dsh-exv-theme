@@ -113,7 +113,8 @@ check('bundle: repository root is an installable umbrella', () => {
 
 check('versions: VERSION.txt matches every manifest', () => {
   const version = read('VERSION.txt').trim();
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('VERSION.txt is not semver: ' + version);
+  /* 3.0 起允许预发布版本号：3.0.0-alpha / 3.0.0-beta.1 这种（semver 的 prerelease 段） */
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('VERSION.txt is not semver: ' + version);
   const root = JSON.parse(read('package.json'));
   if (root.version !== version) throw new Error(`root: ${root.version} != ${version}`);
   for (const { dir } of PLUGINS) {
