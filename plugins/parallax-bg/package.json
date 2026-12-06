@@ -1,6 +1,6 @@
 {
   "name": "dsh-exv-parallax-bg",
-  "version": "3.0.0-alpha",
+  "version": "3.0.0-beta",
   "type": "module",
   "description": "Adaptive layered backdrop with mouse parallax.",
   "license": "MIT",

@@ -41,7 +41,7 @@
     {
       "id": "visual",
       "title": "视觉增强包",
-      "description": "实时 2K 开场动画、无极调色、超高清背景卡片（Battlefield 3 六张）与卡片文件夹",
+      "description": "实时 2K/4K 开场动画、无极调色、六盏整窗后效灯（色差 / 镜头感 / 像素光晕）、超高清与本地背景",
       "group": "visual",
       "source": "${WORKLOAD}/theme-visual",
       "folder": "theme-visual",

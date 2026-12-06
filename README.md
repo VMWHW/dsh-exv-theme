@@ -35,6 +35,28 @@ dsh plugin --profile web add dsh-exv-theme       # Web / CLI
 
 也可以继续用离线的 zip：解压后双击 `install.cmd`，效果一样，只是少了选装和卸载界面。EXE安装器会一直与增强包的最新版同步更新。
 
+### 4. 安卓 / DSH Go
+
+[DSH Go](https://github.com/ccch1mneyyy/dsh-Go) 是社区做的安卓客户端，App 里跑的是真正的 DSH 引擎，主题在它的**网页模式**里生效。教程如下（全程在 App 内进行，不需要电脑）：
+
+1. **先看版本**：主题 3.0.0-beta / 视觉增强包 2.0.0 是配套的，两个要一起升。预览版**不上 npm**，所以第 2 步走本地导入。
+2. **拿到安装包**：Release 里一共给了 5 个 `.tgz`——本体伞包 `dsh-exv-theme-3.0.0-beta.tgz`、三个子包 `dsh-exv-cyan-theme` / `dsh-exv-parallax-bg` / `dsh-exv-flat-corners`（都是 3.0.0-beta），以及增强包 `dsh-exv-theme-visual-2.0.0.tgz`。全部存到手机里。
+3. **装本体**：DSH Go → 设置 → 插件 → 市场页右上角「从本地导入」。**先依次导入三个子包**（cyan-theme → parallax-bg → flat-corners），**最后再导入伞包**——伞包依赖那三个同版本子包，顺序反了会解析失败。
+4. **装增强包**：同样的入口选 `dsh-exv-theme-visual-2.0.0.tgz`。
+5. **重启引擎**：client 行是启动时注册的，热更新不生效；装完必须重启一次（改动多的话重启两次最保险）。
+6. **确认装上了**：重启后侧边栏应是青色 HUD；背景编辑 → 增强包页能看到「全局特效」「背景」「主色」三段，说明增强包也活了。
+7. **出问题怎么报**：网页模式的 Console 里执行下面这一行，把输出连同报错原文一起发出来，比截图有用得多——
+
+   ```js
+   __DSH_EXV_VISUAL_ENV__()
+   ```
+
+   它会返回设备的 UA、视口、WebGL / backdrop-filter / mask-image 支持情况、存储、内存与核数，以及主题自己的配置状态。
+
+> 注意：**不要解压到 `plugins/` 目录**。那是 dsh-go 原生插件（胶囊、面板类）的地盘；主题属于 Cordis bundle，装在 profile 里，用上面的「从本地导入」或命令行 `dsh plugin --profile web add` 才是对的。
+>
+> 已知限制：主题是按桌面端设计的（46MB 视差背景 + Live2D + 可选的 10MB 视觉增强包），在手机上能跑但吃内存；触屏交互（右键长按呼出全局菜单等）没有专门适配，需要的话欢迎自行分支改造。
+
 ## 功能 / Features
 <img width="984" height="608" alt="image" src="https://github.com/user-attachments/assets/dfea3785-cff1-48c7-9dc7-8009f0f6eb0e" />
 
