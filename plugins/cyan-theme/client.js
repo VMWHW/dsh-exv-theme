@@ -959,16 +959,34 @@ function drawBackdrop(t) {
   ctx.stroke();
   ctx.restore();
 }
-function makeCyanAtlas(img) {
+/* 主色拆成 r,g,b。开场动画里所有「以前写死的颜色」都从这里派生，
+   换主色 / 换色卡后水面、水体、文字泛光带、鲸鱼图集才会跟着走。 */
+const accentRgbParts = (hex) => {
+  const text = String(hex || accentCss() || '');
+  return [
+    parseInt(text.slice(1, 3), 16) || 0,
+    parseInt(text.slice(3, 5), 16) || 0,
+    parseInt(text.slice(5, 7), 16) || 0,
+  ];
+};
+/* 正弦水面底下的水体：主色压到 ~10% 当深色水色。
+   以前这里写死成青 (0,22,27) / (0,18,22) / (0,12,15)，换主色后水面线条跟着变了、
+   水下的水体却还是青的（vv 2026-12-07 点名的「水体固定青色」）。 */
+const waterBodyColor = (alpha) => {
+  const [r, g, b] = accentRgbParts(accentCss());
+  return 'rgba(' + Math.round(r * 0.09) + ',' + Math.round(g * 0.10) + ',' + Math.round(b * 0.11) + ',' + alpha + ')';
+};
+function makeAccentAtlas(img) {
   const off = document.createElement('canvas');
   off.width = img.width; off.height = img.height;
   const g = off.getContext('2d');
   g.drawImage(img, 0, 0);
   const data = g.getImageData(0, 0, off.width, off.height);
   const d = data.data;
+  const [ar, ag, ab] = accentRgbParts(accentCss());
   for (let i = 0; i < d.length; i += 4) {
     const a = Math.max(d[i], d[i + 1], d[i + 2]);
-    d[i] = 0; d[i + 1] = 255; d[i + 2] = 240; d[i + 3] = a;
+    d[i] = ar; d[i + 1] = ag; d[i + 2] = ab; d[i + 3] = a;
   }
   g.putImageData(data, 0, 0);
   return off;
@@ -1023,8 +1041,8 @@ buildRowGlow();
   start = performance.now();
   raf = requestAnimationFrame(frame);
 };
-/* 单色位图染色：保留 alpha，把 RGB 换成当前主色 */
-const tintToAccent = (image) => {
+/* 单色位图染色：保留 alpha，把 RGB 换成当前主色（hex 可选，默认读当前主色） */
+const tintToAccent = (image, hex) => {
   try {
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth || image.width || 1;
@@ -1033,21 +1051,45 @@ const tintToAccent = (image) => {
     if (!context2d || canvas.width < 2) return image;
     context2d.drawImage(image, 0, 0);
     context2d.globalCompositeOperation = 'source-in';
-    context2d.fillStyle = accentCss();
+    context2d.fillStyle = String(hex || accentCss());
     context2d.fillRect(0, 0, canvas.width, canvas.height);
     return canvas;
   } catch (error) {
     return image;
   }
 };
+/* 文字图 / 鲸鱼图集是「单色青位图」：先按当前主色染一遍，之后主色一到就重染。
+   为什么需要重染：增强包的开场动画跑在主题包前面（插件加载顺序），它开场时
+   --dsh-accent / __DSH_EXV_ACCENT__ 还没就位，只能先按出厂青染；
+   不补这一刀，文字和文字辉光就会一直停在青色（vv 看到的「文字常驻泛光是固定青」）。 */
+let textRaw = {};
+let atlasRaw = null;
+let bootTintHex = '';
+const bootAccentHex = () => String(accentCss() || '#00FFF0').toUpperCase();
+const tintBootAssets = (hex) => {
+  const target = String(hex || bootAccentHex()).toUpperCase();
+  bootTintHex = target;
+  Object.keys(textRaw).forEach((key) => {
+    try { textImgs[key] = tintToAccent(textRaw[key], target); } catch (error) { /* ignore */ }
+  });
+  if (atlasRaw) { try { atlas = makeAccentAtlas(atlasRaw); } catch (error) { /* ignore */ } }
+};
 const atlasImg = new Image();
-atlasImg.onload = () => { atlas = makeCyanAtlas(atlasImg); pending -= 1; if (pending <= 0) ready(); };
+atlasImg.onload = () => {
+  atlasRaw = atlasImg;
+  try { atlas = makeAccentAtlas(atlasImg); } catch (error) { /* ignore */ }
+  pending -= 1; if (pending <= 0) ready();
+};
 atlasImg.onerror = () => { pending -= 1; if (pending <= 0) ready(); };
 atlasImg.src = ATLAS_URL;
 for (const key of ['zh.png', 'zh-glow.png', 'en.png', 'en-glow.png']) {
   const im = new Image();
   /* 文字图是单色青的位图：source-in 只换色、保留 alpha 与辉光形状 */
-  im.onload = () => { textImgs[key] = accentNow === ACCENT_DEFAULT ? im : tintToAccent(im); pending -= 1; if (pending <= 0) ready(); };
+  im.onload = () => {
+    textRaw[key] = im;
+    textImgs[key] = tintToAccent(im, bootAccentHex());
+    pending -= 1; if (pending <= 0) ready();
+  };
   im.onerror = () => { pending -= 1; if (pending <= 0) ready(); };
 im.src = BOOT_ART[key];
 }
@@ -1095,9 +1137,9 @@ function drawFrontWater(t) {
   ctx.lineTo(DW + 200, WATER_Y + 260);
   ctx.closePath();
   const g = ctx.createLinearGradient(0, WATER_Y, 0, WATER_Y + 230);
-  g.addColorStop(0, 'rgba(0,22,27,' + (0.95 * waterIn) + ')');
-  g.addColorStop(0.55, 'rgba(0,18,22,' + (0.82 * waterIn) + ')');
-  g.addColorStop(1, 'rgba(0,12,15,0)');
+  g.addColorStop(0, waterBodyColor(0.95 * waterIn));
+  g.addColorStop(0.55, waterBodyColor(0.82 * waterIn));
+  g.addColorStop(1, waterBodyColor(0));
   ctx.fillStyle = g;
   ctx.fill();
   ctx.restore();
@@ -1327,12 +1369,14 @@ function drawCaption(t) {
   if (t < TEXT_START - 0.3 || fade <= 0) return;
   ctx.save();
   ctx.globalAlpha = fade;
+  /* 文字背后那条常驻泛光带：以前写死成偏蓝的 (0,170,255)/(0,180,255)/(0,210,255)，
+     换主色后文字和辉光变了、这条带子还是青蓝（vv 点名的「文字部分常驻泛光固定青」）。 */
   const band = ctx.createLinearGradient(0, 0, DW, 0);
-  band.addColorStop(0, 'rgba(0,170,255,0)');
-  band.addColorStop(0.2, 'rgba(0,180,255,.05)');
-  band.addColorStop(0.5, 'rgba(0,210,255,.10)');
-  band.addColorStop(0.8, 'rgba(0,180,255,.05)');
-  band.addColorStop(1, 'rgba(0,170,255,0)');
+  band.addColorStop(0, accentRgba(0));
+  band.addColorStop(0.2, accentRgba(0.05));
+  band.addColorStop(0.5, accentRgba(0.10));
+  band.addColorStop(0.8, accentRgba(0.05));
+  band.addColorStop(1, accentRgba(0));
   ctx.fillStyle = band;
   ctx.fillRect(0, (TEXT.zh.lineY + TEXT.en.lineY) / 2 - 120, DW, 240);
   const zhLen = TEXT.zh.text.length;
@@ -1391,6 +1435,11 @@ function drawCaption(t) {
 }
 
 function render(t) {
+  /* 主色可能比开场动画晚就位（增强包比主题包先加载）：每帧对一次色，
+     变了就把文字图 / 鲸鱼图集重新染一遍 —— 不补这一刀，它们会一直停在出厂青。 */
+  try {
+    if (bootAccentHex() !== bootTintHex) tintBootAssets();
+  } catch (error) { /* ignore */ }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
@@ -2571,6 +2620,13 @@ const VV_OPTIONS = [
       '.dsh-widget { position: fixed; z-index: -1; width: max-content; pointer-events: none; user-select: none; }',
       /* 非编辑态压在会话文本下面；编辑态浮上来（仍在设置等弹层之下），否则拖不动 */
       '.dsh-widget.is-editing { z-index: 19; pointer-events: auto; cursor: move; }',
+      /* 3.0final：功能包注册的 HUD 组件——本体只提供通用容器、编辑框和缩放把手；
+         组件长什么样由功能包自己的 render 决定。 */
+      '.dsh-widget-plugin { box-sizing: border-box; }',
+      '.dsh-widget-plugin-body { position: absolute; inset: 0; overflow: hidden; }',
+      '.dsh-plugin-resize { position: absolute; right: 0; bottom: 0; z-index: 6; width: 22px; height: 22px; cursor: nwse-resize; }',
+      '.dsh-plugin-resize::after { content: ""; position: absolute; right: 6px; bottom: 6px; width: 6px; height: 6px; border-right: 1px solid var(--dsh-accent-text); border-bottom: 1px solid var(--dsh-accent-text); opacity: 0.85; }',
+      '.dsh-plugin-resize:hover::after { background: var(--dsh-accent-text); opacity: 1; }',
       '.dsh-widget-scale { position: relative; display: block; }',
       '.dsh-widget-balance { box-sizing: border-box; min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 16px; background: rgba(0, 0, 0, 0.58); border: 2px solid rgba(var(--dsh-accent-rgb), 0.55); box-shadow: 0 0 18px rgba(var(--dsh-accent-rgb), 0.18), inset 0 0 24px rgba(var(--dsh-accent-rgb), 0.06); }',
 
@@ -3257,6 +3313,7 @@ const VV_OPTIONS = [
       '.dsh-bg-tree-item { position: relative; z-index: 1; padding: 6px 12px 6px 47px; color: rgba(var(--dsh-accent-text-rgb), 0.72); font-size: 12px; letter-spacing: 0.06em; cursor: pointer; border-left: 2px solid transparent; transition: color .14s ease; }',
       /* 2.7.0：增强包的页签也带图标，和普通树节点同一套尺寸 */
       '.dsh-bg-tree-item.dsh-bg-tree-pack-item { display: flex; align-items: center; gap: 8px; padding-left: 14px; }',
+      '.dsh-bg-tree-item.dsh-bg-tree-pack-child { display: flex; align-items: center; gap: 8px; }',
       '.dsh-bg-tree-pack-item .dsh-bg-tree-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
       '.dsh-bg-tree-item:hover { background: rgba(var(--dsh-accent-rgb), 0.06); color: var(--dsh-accent-text); }',
       '.dsh-bg-tree-item[data-active] { background: rgba(var(--dsh-accent-rgb), 0.14); color: var(--dsh-accent-text); border-left-color: var(--dsh-accent-text); }',
@@ -4215,7 +4272,9 @@ const VV_OPTIONS = [
 
     function Slider({ value, min, max, onChange, variant }) {
       const ref = React.useRef(null);
-      const ratio = Math.max(0, Math.min(1, (value - min) / (max - min)));
+      /* 3.0final（第40棒）：min === max 时（例如「布局样式」只有一个选项）防止出现 NaN 宽度 */
+      const span = max - min;
+      const ratio = span > 0 ? Math.max(0, Math.min(1, (value - min) / span)) : 0;
       const setFrom = (clientX) => {
         const el = ref.current;
         if (!el) return;
@@ -5264,17 +5323,30 @@ const VV_OPTIONS = [
         return null;
       }
     };
+    /* ⚠️ 以后做带「功能+」标签的预设时：给 readLayoutSnapshot / applyLayoutSnapshot
+       加一个 includePlugin 开关，把功能包组件的位置 / 尺寸 / 模式 / 显隐也一起打包 / 回写；
+       普通预设保持现在的行为（只处理 WIDGET_REGISTRY，并把插件组件的现状保留下来）。 */
     const readLayoutSnapshot = () => {
       const positions = {};
       WIDGET_REGISTRY.forEach((item) => {
         const saved = readStoredJson(item.storageKey);
         if (saved && Number.isFinite(saved.rx) && Number.isFinite(saved.ry)) positions[item.id] = { rx: saved.rx, ry: saved.ry };
       });
+      /* 3.0final：功能包注册的组件不进普通预设（vv 2026-12-08）——
+         位置 / 尺寸 / 模式 / 显隐都留在本机，以后只有带「功能+」标签的预设才一起打包。 */
+      const pluginIds = readPluginWidgets().map((item) => item.id);
+      const stripPlugin = (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        const next = { ...value };
+        pluginIds.forEach((id) => { delete next[id]; });
+        return next;
+      };
+      const hiddenRaw = readStoredJson(WIDGET_HIDDEN_KEY);
       return {
         positions,
         scales: readStoredJson(WIDGET_SCALE_KEY),
-        modes: readStoredJson(WIDGET_MODE_KEY),
-        hidden: readStoredJson(WIDGET_HIDDEN_KEY),
+        modes: stripPlugin(readStoredJson(WIDGET_MODE_KEY)),
+        hidden: Array.isArray(hiddenRaw) ? hiddenRaw.filter((id) => pluginIds.indexOf(id) < 0) : hiddenRaw,
         clipSizes: readStoredJson(CLIP_SIZE_KEY),
         notepad: {
           size: readStoredJson(NP_SIZE_KEY),
@@ -5296,8 +5368,21 @@ const VV_OPTIONS = [
           });
         }
         put(WIDGET_SCALE_KEY, layout.scales || null);
-        put(WIDGET_MODE_KEY, layout.modes || null);
-        put(WIDGET_HIDDEN_KEY, Array.isArray(layout.hidden) ? layout.hidden : null);
+        /* 功能包组件的模式 / 显隐不跟普通预设走：应用预设时把它们保留下来。 */
+        const pluginIds = readPluginWidgets().map((item) => item.id);
+        const currentModes = readStoredJson(WIDGET_MODE_KEY);
+        const keptModes = {};
+        if (currentModes && typeof currentModes === 'object') {
+          pluginIds.forEach((id) => { if (currentModes[id] !== undefined) keptModes[id] = currentModes[id]; });
+        }
+        const nextModes = Object.assign({}, layout.modes && typeof layout.modes === 'object' ? layout.modes : {}, keptModes);
+        put(WIDGET_MODE_KEY, Object.keys(nextModes).length ? nextModes : null);
+        const currentHidden = readStoredJson(WIDGET_HIDDEN_KEY);
+        const keptHidden = Array.isArray(currentHidden) ? currentHidden.filter((id) => pluginIds.indexOf(id) >= 0) : [];
+        const nextHidden = Array.isArray(layout.hidden)
+          ? Array.from(new Set(layout.hidden.concat(keptHidden)))
+          : (keptHidden.length ? keptHidden : null);
+        put(WIDGET_HIDDEN_KEY, nextHidden);
         put(CLIP_SIZE_KEY, layout.clipSizes || null);
         const notepad = layout.notepad || {};
         put(NP_SIZE_KEY, notepad.size || null);
@@ -6516,6 +6601,41 @@ const VV_OPTIONS = [
       }
     };
 
+    /* 功能增强包注册口：和视觉包同一套声明式 schema，但独立一个列表：
+       功能包的设置不进预设（vv 2026-11-24 的口径），只在「增强包」切页里编辑。 */
+    const readFunctionPacks = () => {
+      try {
+        const list = window.__DSH_EXV_FUNCTION_PACKS__;
+        if (!Array.isArray(list)) return [];
+        const seen = new Set();
+        const out = [];
+        for (const pack of list) {
+          if (!pack || typeof pack.id !== 'string' || seen.has(pack.id)) continue;
+          if (!Array.isArray(pack.sections)) continue;
+          seen.add(pack.id);
+          out.push(pack);
+        }
+        return out;
+      } catch (error) {
+        return [];
+      }
+    };
+
+    /* 功能包的树支持「根 → 子」两级：叶子是真正带 rows 的那一节。
+       视觉包保持原来的单层 sections，两种写法混用不冲突。 */
+    const flattenPackSections = (pack) => {
+      const out = [];
+      for (const section of (pack && pack.sections) || []) {
+        if (!section) continue;
+        if (Array.isArray(section.children) && section.children.length) {
+          for (const child of section.children) if (child) out.push(child);
+        } else {
+          out.push(section);
+        }
+      }
+      return out;
+    };
+
     /* 预设快照：把 localStorage 里的功能性开关和增强包配置也一起存/一起应用 */
     const captureFunctionalPrefs = () => ({
       boot: isBootEnabled(),
@@ -7199,18 +7319,34 @@ const VV_OPTIONS = [
       /* 2.7.1：组件层的鼠标视差在 config.parallax.widget 里，草稿驱动，不再单独记一份状态 */
       /* 视觉增强包：每次打开面板重新检测（组件随面板挂载/卸载） */
       const packs = React.useMemo(readVisualPacks, []);
+      /* 功能增强包：只进「增强包」切页，不进预设 / 不参与视觉包的 overrides */
+      const functionPacks = React.useMemo(readFunctionPacks, []);
+      const editorPacks = React.useMemo(() => {
+        const seen = new Set();
+        const out = [];
+        for (const pack of packs.concat(functionPacks)) {
+          if (!pack || seen.has(pack.id)) continue;
+          seen.add(pack.id);
+          out.push(pack);
+        }
+        return out;
+      }, [packs, functionPacks]);
       const [packId, setPackId] = React.useState('base');
       const [packNode, setPackNode] = React.useState(null);
       const [packValues, setPackValues] = React.useState(() => {
         const values = {};
-        packs.forEach((pack) => {
+        editorPacks.forEach((pack) => {
           try { values[pack.id] = pack.get ? pack.get() : {}; } catch (error) { values[pack.id] = {}; }
         });
         return values;
       });
-      const activePack = packs.find((pack) => pack.id === packId) || null;
+      const activePack = editorPacks.find((pack) => pack.id === packId) || null;
+      const activeLeaves = React.useMemo(
+        () => (activePack ? flattenPackSections(activePack) : []),
+        [activePack],
+      );
       const activeSection = activePack
-        ? (activePack.sections.find((section) => section.id === packNode) || activePack.sections[0] || null)
+        ? (activeLeaves.find((section) => section.id === packNode) || activeLeaves[0] || null)
         : null;
       /* 增强包草稿（2.6.2）：面板里的改动只进 packValues，点「应用 / 保存」才写配置；
          「取消」回到已保存的状态。 */
@@ -7269,8 +7405,8 @@ const VV_OPTIONS = [
       /* 模式滑块的档位 = 默认包 + 所有已注册增强包（顺序固定，滑块与树页共用同一个 index） */
       const packOptions = React.useMemo(() => [
         { id: 'base', label: '默认包设置', title: '默认包设置' },
-        ...packs.map((pack) => ({ id: pack.id, label: pack.title || pack.id, title: pack.title || pack.id })),
-      ], [packs]);
+        ...editorPacks.map((pack) => ({ id: pack.id, label: pack.title || pack.id, title: pack.title || pack.id })),
+      ], [editorPacks]);
       const packIndex = Math.max(0, packOptions.findIndex((option) => option.id === packId));
       /* 树上的高亮（2.5.1）：
          - 悬停：只有一根跟随鼠标上下移动的左侧亮线（选中扩散动画已去掉）；
@@ -7561,7 +7697,8 @@ const VV_OPTIONS = [
         if (prefs || visual || factory || visualPack) {
           setPackValues(() => {
             const values = {};
-            packs.forEach((pack) => {
+            /* 视觉包按预设快照对回来；功能包的设置不进预设，只是保留当前值 */
+            editorPacks.forEach((pack) => {
               try { values[pack.id] = pack.get ? pack.get() : {}; } catch (error) { values[pack.id] = {}; }
             });
             return values;
@@ -7865,8 +8002,24 @@ const VV_OPTIONS = [
           h('circle', { cx: '2.3', cy: '6', r: '0.95', fill: 'currentColor', stroke: 'none' }),
           h('circle', { cx: '6', cy: '6', r: '0.95', fill: 'currentColor', stroke: 'none' }),
           h('circle', { cx: '9.7', cy: '6', r: '0.95', fill: 'currentColor', stroke: 'none' }));
+        /* 功能增强包：声音（喇叭）/ 组件音效（三根电平柱） */
+        if (id === 'sound') return h('svg', common,
+          h('path', { d: 'M2.2 4.6h2L7 2.2v7.6L4.2 7.4H2.2Z' }),
+          h('path', { d: 'M8.7 4.2c.9.9.9 2.7 0 3.6' }));
+        if (id === 'sfx') return h('svg', common,
+          h('path', { d: 'M2.4 7.2V4.8M6 8.8V3.2M9.6 7.2V4.8' }));
+        /* 功能增强包：播放器（框里一个播放三角） */
+        if (id === 'player') return h('svg', common,
+          h('path', { d: 'M1.6 2.4h8.8v7.2H1.6z' }),
+          h('path', { d: 'M5 4.6 8 6l-3 1.4Z', fill: 'currentColor', stroke: 'none' }));
+        /* 功能增强包：字体（一个 A 字，第40棒） */
+        if (id === 'font') return h('svg', common,
+          h('path', { d: 'M2.3 9.8 6 2.2l3.7 7.6' }),
+          h('path', { d: 'M4 7.1h4' }));
         return h('svg', common, h('path', { d: 'M2.2 2.2h3.1v3.1H2.2zM6.7 2.2h3.1v3.1H6.7zM2.2 6.7h3.1v3.1H2.2zM6.7 6.7h3.1v3.1H6.7z' }));
       };
+      /* 3.0final（第40棒）：包的设置页可以不要图标——section.icon 写 'none' 就不画（组件音效在用） */
+      const treeIconNode = (iconId) => (iconId === 'none' ? null : h('span', { className: 'dsh-bg-tree-icon' }, treeIcon(iconId)));
 
       const content = (() => {
         if (activePack) {
@@ -7899,12 +8052,46 @@ const VV_OPTIONS = [
             /* 3.0beta：包可能按条件塞 null（例如「只在某种状态下显示的提示行」），
                以前这里直接读 item.key 会抛「Cannot read properties of null (reading 'key')」。 */
             if (!item || typeof item !== 'object') return null;
+            /* 3.0final（第40棒）：包可以按当前草稿值隐藏整行（字体页切换「常用 / 科幻」时只显示本分支的行） */
+            if (typeof item.hidden === 'function') {
+              try {
+                if (item.hidden(values)) return null;
+              } catch (error) { /* 包自己的判断出错就当不隐藏 */ }
+            }
             const value = values[item.key];
+            if (item.type === 'custom') {
+              /* 3.0final（第40棒）：包自带的一整块自定义内容（播放器的字体预览在用）。
+                 包拿到当前草稿值自己画，基座只负责当成一行挂上去。 */
+              if (typeof item.render !== 'function') return null;
+              try {
+                const node = item.render(values);
+                return node || null;
+              } catch (error) {
+                return null;
+              }
+            }
             if (item.type === 'hint') {
               return h('div', { className: 'dsh-bg-hint' }, item.text);
             }
+            if (item.type === 'group') {
+              /* 3.0final：功能包设置页里的小分组标题（纯视觉，不占值）。 */
+              return h('div', { className: 'dsh-bg-group-title' }, item.text);
+            }
             if (item.type === 'switch') {
               return row(item.label, h(Switch, { on: value !== false, onChange: (next) => setPackValue(item.key, next) }));
+            }
+            if (item.type === 'button') {
+              /* 3.0final：功能包要的「试听」这类一次性动作。按钮不占设置值，
+                 点了直接执行包给的 onClick（读的是包自己的实时状态），不进草稿。 */
+              return row(item.label, h('button', {
+                type: 'button',
+                className: 'dsh-local-btn',
+                onClick: () => {
+                  try {
+                    if (typeof item.onClick === 'function') item.onClick(values);
+                  } catch (error) { /* 包的动作出错不要连累面板 */ }
+                },
+              }, item.button || '执行'));
             }
             if (item.type === 'lamps') {
               /* 2.6.2：增强包的「驾驶舱按钮灯」。一排方形实线框，点一下常亮并单独泛光，
@@ -7999,7 +8186,11 @@ const VV_OPTIONS = [
                   refreshPackDraft();
                 }
               };
-              return sliderRow(item.label, value, sliderMin, sliderMax, applySlider, (v) => `${v}${item.unit || ''}`, item.defaultValue, item.variant, { hideValue: item.hideValue, noLive: !item.live });
+              /* 3.0final（第40棒）：包滑条可以给 format，把数值显示成名字（播放器「布局样式」在用） */
+              const sliderFormat = typeof item.format === 'function'
+                ? item.format
+                : (v) => `${v}${item.unit || ''}`;
+              return sliderRow(item.label, value, sliderMin, sliderMax, applySlider, sliderFormat, item.defaultValue, item.variant, { hideValue: item.hideValue, noLive: !item.live });
             }
             if (item.type === 'cards') {
               return h(PackCardGrid, { item, value, onChange: (id) => setPackValue(item.key, id) });
@@ -8065,9 +8256,12 @@ const VV_OPTIONS = [
               className: 'dsh-bg-pack-section',
             },
               section.title ? groupTitle(section.title) : null,
-              (section.rows || []).filter((item) => Boolean(item)).map((item) => {
+              (section.rows || []).filter((item) => Boolean(item)).map((item, index) => {
                 const node = packRow(item);
-                return node ? React.cloneElement(node, { key: item.key || item.type }) : null;
+                /* 3.0final（第40棒）：同一页里可能有好几行 group / hint（没有 key），
+                   以前统一回落到 item.type 会撞 key，切换显示条件时 React 会残留旧行。
+                   没有显式 key 的行按「类型 + 位置」生成唯一 key。 */
+                return node ? React.cloneElement(node, { key: item.key || ((item.type || 'row') + ':' + index) }) : null;
               })) : null);
         }
         if (!node) {
@@ -8722,22 +8916,62 @@ const VV_OPTIONS = [
                     }, child.label))) : null,
                 );
               })),
-                  packs.map((pack, index) => h('div', {
+                  editorPacks.map((pack, index) => h('div', {
                     key: pack.id,
                     className: 'dsh-bg-tree-page',
                     'data-active': packIndex === index + 1 ? '' : undefined,
                     'aria-hidden': packIndex === index + 1 ? undefined : 'true',
                   },
                     (pack.sections || []).length
-                      ? (pack.sections || []).map((section) => h('div', {
-                        key: section.id || section.title,
-                        className: 'dsh-bg-tree-item dsh-bg-tree-pack-item',
-                        'data-active': activePack && activePack.id === pack.id && activeSection && activeSection.id === section.id ? '' : undefined,
-                        role: 'button',
-                        onClick: () => setPackNode(section.id),
-                      },
-                        h('span', { className: 'dsh-bg-tree-icon' }, treeIcon(section.icon || section.id)),
-                        h('span', { className: 'dsh-bg-tree-label' }, section.title || section.id)))
+                      ? (pack.sections || []).map((section) => {
+                        const children = Array.isArray(section.children) ? section.children.filter(Boolean) : [];
+                        if (children.length) {
+                          const groupActive = Boolean(activePack && activePack.id === pack.id && activeSection
+                            && children.some((child) => child.id === activeSection.id));
+                          return h('div', { key: section.id || section.title, className: 'dsh-bg-tree-group' },
+                            h('div', {
+                              className: 'dsh-bg-tree-root',
+                              'data-active': groupActive ? '' : undefined,
+                              'data-tree-node': section.id,
+                              role: 'button',
+                              onClick: () => { const first = children[0]; if (first) setPackNode(first.id); },
+                            },
+                              h('svg', {
+                                viewBox: '0 0 12 12',
+                                width: '13',
+                                height: '13',
+                                className: 'dsh-bg-tree-caret',
+                                style: { transform: 'rotate(90deg)' },
+                                fill: 'none',
+                                stroke: 'currentColor',
+                                strokeWidth: '1.8',
+                                strokeLinecap: 'round',
+                                strokeLinejoin: 'round',
+                                'aria-hidden': 'true',
+                              }, h('path', { d: 'M4.5 2.5 8.5 6 4.5 9.5' })),
+                              treeIconNode(section.icon || section.id),
+                              h('span', { className: 'dsh-bg-tree-label' }, section.title || section.id)),
+                            h('div', { className: 'dsh-bg-tree-children' },
+                              children.map((child) => h('div', {
+                                key: child.id,
+                                className: 'dsh-bg-tree-item dsh-bg-tree-leaf dsh-bg-tree-pack-child',
+                                'data-tree-selected': activePack && activePack.id === pack.id && activeSection && activeSection.id === child.id ? '' : undefined,
+                                role: 'button',
+                                onClick: () => setPackNode(child.id),
+                              },
+                                treeIconNode(child.icon || child.id),
+                                h('span', { className: 'dsh-bg-tree-label' }, child.title || child.id)))));
+                        }
+                        return h('div', {
+                          key: section.id || section.title,
+                          className: 'dsh-bg-tree-item dsh-bg-tree-pack-item',
+                          'data-active': activePack && activePack.id === pack.id && activeSection && activeSection.id === section.id ? '' : undefined,
+                          role: 'button',
+                          onClick: () => setPackNode(section.id),
+                        },
+                          treeIconNode(section.icon || section.id),
+                          h('span', { className: 'dsh-bg-tree-label' }, section.title || section.id));
+                      })
                       : h('div', { className: 'dsh-bg-hint', style: { padding: '2px 10px' } }, '这个增强包还没有设置项。'))),
                 ),
               ),
@@ -8771,7 +9005,7 @@ const VV_OPTIONS = [
                   h('span', { className: 'dsh-menu-entry-bar', 'aria-hidden': 'true' }),
                   h('span', { className: 'dsh-menu-entry-icon' }, superMenuGlyph(24)),
                   h('span', { className: 'dsh-menu-entry-label' }, '全局菜单'))),
-              packs.length ? h(PackSwitch, {
+              editorPacks.length ? h(PackSwitch, {
                 options: packOptions,
                 value: packId,
                 onChange: (id) => {
@@ -8780,8 +9014,9 @@ const VV_OPTIONS = [
                     setPackNode(null);
                     return;
                   }
-                  const next = packs.find((pack) => pack.id === id);
-                  setPackNode(next && next.sections[0] ? next.sections[0].id : null);
+                  const next = editorPacks.find((pack) => pack.id === id);
+                  const first = next ? flattenPackSections(next)[0] : null;
+                  setPackNode(first ? first.id : null);
                 },
               }) : null,
             ),
@@ -8888,6 +9123,66 @@ const VV_OPTIONS = [
       { id: 'notepad', label: '记事本', storageKey: 'dsh-widget-notepad-ratio', defaultRatio: { rx: 0.14, ry: 0.62 } },
     ];
 
+    /* 3.0final：HUD 组件的扩展点（vv 2026-12-08）。
+       功能包（dsh-exv-theme-function 这类独立包）把自己的组件定义 push 进
+       window.__DSH_EXV_PLUGIN_WIDGETS__，再派发 dsh-exv-widgets-changed；
+       本体只按通用契约提供 列表 / 定位 / 拖动 / 缩放 / 模式 / 持久化 和外层编辑框，
+       不认识任何具体组件。功能包不在时数组为空（或整个变量不存在），
+       行为必须和没有这个扩展点完全一致。 */
+    const WIDGET_PLUGIN_EVENT = 'dsh-exv-widgets-changed';
+    const readPluginWidgets = () => {
+      let raw = null;
+      try { raw = window.__DSH_EXV_PLUGIN_WIDGETS__; } catch (error) { raw = null; }
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set();
+      const list = [];
+      raw.forEach((def) => {
+        if (!def || typeof def !== 'object') return;
+        if (typeof def.id !== 'string' || !def.id.trim()) return;
+        if (typeof def.render !== 'function') return;
+        if (seen.has(def.id)) return;
+        seen.add(def.id);
+        const ratio = def.defaultRatio && Number.isFinite(def.defaultRatio.rx) && Number.isFinite(def.defaultRatio.ry)
+          ? { rx: def.defaultRatio.rx, ry: def.defaultRatio.ry }
+          : { rx: 0.5, ry: 0.5 };
+        const size = def.defaultSize && Number.isFinite(def.defaultSize.w) && Number.isFinite(def.defaultSize.h)
+          ? { w: def.defaultSize.w, h: def.defaultSize.h }
+          : { w: 240, h: 96 };
+        const minSize = def.minSize && Number.isFinite(def.minSize.w) && Number.isFinite(def.minSize.h)
+          ? { w: def.minSize.w, h: def.minSize.h }
+          : { w: 120, h: 48 };
+        const maxSize = def.maxSize && Number.isFinite(def.maxSize.w) && Number.isFinite(def.maxSize.h)
+          ? { w: def.maxSize.w, h: def.maxSize.h }
+          : { w: 720, h: 480 };
+        /* 3.0final：每个模式一套默认尺寸（链接 / 链接极简 / 本地 / 本地极简） */
+        const modeSizes = {};
+        if (def.modeSizes && typeof def.modeSizes === 'object') {
+          Object.entries(def.modeSizes).forEach(([modeId, value]) => {
+            if (value && Number.isFinite(value.w) && Number.isFinite(value.h)) modeSizes[modeId] = { w: value.w, h: value.h };
+          });
+        }
+        list.push({
+          plugin: true,
+          id: def.id,
+          label: String(def.label || def.id),
+          editLabel: String(def.editLabel || def.label || def.id),
+          storageKey: String(def.storageKey || ('dsh-widget-' + def.id + '-ratio')),
+          sizeKey: String(def.sizeKey || ('dsh-widget-' + def.id + '-size')),
+          defaultRatio: ratio,
+          defaultSize: size,
+          minSize,
+          maxSize,
+          modeSizes,
+          modes: def.modes && Array.isArray(def.modes.options) && def.modes.options.length
+            ? { defaultMode: def.modes.defaultMode || def.modes.options[0].id, options: def.modes.options }
+            : null,
+          render: def.render,
+        });
+      });
+      return list;
+    };
+    const allWidgetDefs = () => WIDGET_REGISTRY.concat(readPluginWidgets());
+
     /* 2.2：有多模式的组件。组件编辑列表里悬停该行时，左侧弹出模式子菜单。
        2.3.1：时钟 / 余额参考峰谷补「完整 / 极简」；剪贴板改成 1/2/3 格模式。 */
     const WIDGET_MODE_KEY = 'dsh-exv-widget-modes.v1';
@@ -8919,7 +9214,12 @@ const VV_OPTIONS = [
       } catch (error) {
         stored = null;
       }
-      for (const [id, definition] of Object.entries(WIDGET_MODES)) {
+      /* 3.0final：功能包组件的模式定义也在本体的状态里，读的时候一起带上 */
+      const definitions = Object.assign({}, WIDGET_MODES);
+      readPluginWidgets().forEach((item) => {
+        if (item.modes) definitions[item.id] = item.modes;
+      });
+      for (const [id, definition] of Object.entries(definitions)) {
         const value = stored && typeof stored === 'object' ? stored[id] : null;
         modes[id] = definition.options.some((option) => option.id === value) ? value : definition.defaultMode;
       }
@@ -9196,10 +9496,10 @@ const VV_OPTIONS = [
         'data-timeline': timeline ? '' : undefined,
         style: editing ? { visibility: 'hidden' } : undefined,
       },
-        timeline ? h('div', { className: 'dsh-clock-ruler' },
+        timeline ? h('div', { className: 'dsh-clock-ruler', 'data-dsh-noglow': '' },
           h('div', { className: 'dsh-clock-tape', ref: tapeRef }),
           h('div', { className: 'dsh-clock-pointer' })) : null,
-        timeline ? h('div', { className: 'dsh-clock-mark' }) : null,
+        timeline ? h('div', { className: 'dsh-clock-mark', 'data-dsh-noglow': '' }) : null,
         h('div', Object.assign({
           className: 'dsh-widget-balance dsh-clock-plate ' + base + (minimal ? ' ' + base + '-min' : '') + (extra ? ' ' + extra : ''),
         }, data || {}), children),
@@ -12749,7 +13049,8 @@ const VV_OPTIONS = [
         } catch (error) {
           /* ignore */
         }
-        WIDGET_REGISTRY.forEach((item) => {
+        /* 3.0final：功能包注册的组件也一起初始化位置（键不存在就用各自的默认落点） */
+        allWidgetDefs().forEach((item) => {
           try {
             const saved = JSON.parse(window.localStorage.getItem(item.storageKey) || 'null');
             if (saved && Number.isFinite(saved.rx) && Number.isFinite(saved.ry)) {
@@ -12775,6 +13076,49 @@ const VV_OPTIONS = [
       });
       const positionsRef = React.useRef(positions);
       positionsRef.current = positions;
+      /* 3.0final：功能包注册的 HUD 组件。列表、尺寸都是本体通用状态，
+         组件内容由功能包自己的 render 返回；功能包晚于本体加载也没关系（事件会补一次）。 */
+      const [pluginWidgets, setPluginWidgets] = React.useState(readPluginWidgets);
+      React.useEffect(() => {
+        const onChanged = () => {
+          setPluginWidgets(readPluginWidgets());
+          /* 3.0final（第40棒）：功能包可以自己改尺寸再派发这个事件（播放器关歌词时收高度、开歌词时还原），
+             所以事件里连尺寸一起重读。 */
+          try { setPluginSizes(readPluginSizeStore()); } catch (error) { /* ignore */ }
+        };
+        window.addEventListener(WIDGET_PLUGIN_EVENT, onChanged);
+        return () => window.removeEventListener(WIDGET_PLUGIN_EVENT, onChanged);
+      }, []);
+      const widgetDefs = React.useMemo(() => WIDGET_REGISTRY.concat(pluginWidgets), [pluginWidgets]);
+      const widgetDefsRef = React.useRef(widgetDefs);
+      widgetDefsRef.current = widgetDefs;
+      /* 插件组件的尺寸按模式存：{ [id]: { [mode]: {w,h} } }；旧数据（扁平 {w,h}）迁到默认模式。 */
+      const readPluginSizeStore = () => {
+        const result = {};
+        readPluginWidgets().forEach((item) => {
+          try {
+            const saved = JSON.parse(window.localStorage.getItem(item.sizeKey) || 'null');
+            if (!saved || typeof saved !== 'object') return;
+            if (Number.isFinite(saved.w) && Number.isFinite(saved.h)) {
+              const defaultMode = (item.modes && item.modes.defaultMode) || 'default';
+              result[item.id] = { [defaultMode]: { w: saved.w, h: saved.h } };
+              return;
+            }
+            const modes = saved.modes && typeof saved.modes === 'object' ? saved.modes : saved;
+            const entry = {};
+            Object.entries(modes).forEach(([modeId, value]) => {
+              if (value && Number.isFinite(value.w) && Number.isFinite(value.h)) entry[modeId] = { w: value.w, h: value.h };
+            });
+            if (Object.keys(entry).length) result[item.id] = entry;
+          } catch (error) {
+            /* ignore */
+          }
+        });
+        return result;
+      };
+      const [pluginSizes, setPluginSizes] = React.useState(readPluginSizeStore);
+      const pluginSizesRef = React.useRef(pluginSizes);
+      pluginSizesRef.current = pluginSizes;
       const [wallet, setWallet] = React.useState(null);
       const [balanceError, setBalanceError] = React.useState(null);
       const [hiddenWidgets, setHiddenWidgets] = React.useState(() => {
@@ -12873,7 +13217,26 @@ const VV_OPTIONS = [
             return true;
           },
         };
+        /* 3.0final：给功能包一个「组件标题」工厂——英文走本体的字母集（LED 笔画）、
+           中文用本体字体，和时钟 / 峰谷 / 余额的标题逐像素一致。
+           功能包拿不到这个口子时会自己降级成纯文本，所以这里只负责提供，不负责兜底。 */
+        try {
+          window.__DSH_EXV_WIDGET_TITLE__ = (en, cn) => h(WidgetTitle, {
+            en: typeof en === 'string' ? en : '',
+            cn: typeof cn === 'string' ? cn : '',
+          });
+        } catch (error) { /* ignore */ }
+        /* 3.0final（第40棒）：只要字母集那一排（播放器的 LRC 字样在用），尺寸由调用方给。 */
+        try {
+          window.__DSH_EXV_WIDGET_LETTERS__ = (text, w, h2) => h(SevenLetters, {
+            text: typeof text === 'string' ? text : '',
+            w: Number.isFinite(w) ? w : 9,
+            h: Number.isFinite(h2) ? h2 : 15,
+          });
+        } catch (error) { /* ignore */ }
         return () => {
+          try { delete window.__DSH_EXV_WIDGET_TITLE__; } catch (error) { /* ignore */ }
+          try { delete window.__DSH_EXV_WIDGET_LETTERS__; } catch (error) { /* ignore */ }
           try { delete window.__DSH_EXV_WIDGETS__; } catch (error) { /* ignore */ }
         };
       }, []);
@@ -12943,7 +13306,12 @@ const VV_OPTIONS = [
         const refresh = () => {
           setPositions(() => {
             const next = {};
-            WIDGET_REGISTRY.forEach((item) => {
+            widgetDefsRef.current.forEach((item) => {
+              if (item.plugin) {
+                /* 功能包组件不跟普通预设走：应用预设时位置保持现状（快照里也没有它们） */
+                next[item.id] = positionsRef.current[item.id] || item.defaultRatio;
+                return;
+              }
               try {
                 const saved = JSON.parse(window.localStorage.getItem(item.storageKey) || 'null');
                 next[item.id] = saved && Number.isFinite(saved.rx) && Number.isFinite(saved.ry) ? saved : item.defaultRatio;
@@ -13256,6 +13624,29 @@ const VV_OPTIONS = [
 
       /* 恢复默认大小：剪贴板回到 184x148，记事本回到 320x280，其它组件回到 1.0 倍 */
       const resetWidgetSize = (id) => {
+        /* 3.0final：功能包组件恢复默认尺寸（位置不动） */
+        const pluginDef = widgetDefsRef.current.find((entry) => entry.plugin && entry.id === id);
+        if (pluginDef) {
+          /* 只清当前模式的尺寸，其它模式各自记住的尺寸不动 */
+          const pluginMode = (widgetModesRef.current && widgetModesRef.current[id])
+            || (pluginDef.modes && pluginDef.modes.defaultMode) || 'full';
+          setPluginSizes((previous) => {
+            const next = { ...previous };
+            const entry = { ...(next[id] || {}) };
+            delete entry[pluginMode];
+            if (Object.keys(entry).length) next[id] = entry;
+            else delete next[id];
+            return next;
+          });
+          try {
+            const stored = pluginSizesRef.current[pluginDef.id] || {};
+            const remaining = { ...stored };
+            delete remaining[pluginMode];
+            if (Object.keys(remaining).length) window.localStorage.setItem(pluginDef.sizeKey, JSON.stringify({ v: 2, modes: remaining }));
+            else window.localStorage.removeItem(pluginDef.sizeKey);
+          } catch (error) { /* ignore */ }
+          return;
+        }
         if (id === 'notepad') {
           const next = { w: NP_DEFAULT_SIZE.w, h: NP_DEFAULT_SIZE.h };
           setNpSize(next);
@@ -13799,7 +14190,8 @@ const VV_OPTIONS = [
           if (frame) { window.cancelAnimationFrame(frame); frame = 0; pending = null; }
           drag = null;
           const current = positionsRef.current;
-          WIDGET_REGISTRY.forEach((item) => {
+          widgetDefsRef.current.forEach((item) => {
+            if (!current[item.id]) return;
             try {
               window.localStorage.setItem(item.storageKey, JSON.stringify(current[item.id]));
             } catch (error) {
@@ -13850,6 +14242,18 @@ const VV_OPTIONS = [
             window.addEventListener('pointerup', onResizeUp);
             return;
           }
+          /* 右下角把手：调整功能包组件的大小 */
+          const pluginDef = widgetDefsRef.current.find((entry) => entry.plugin && entry.id === id);
+          if (pluginDef && target.closest('[data-plugin-resize]')) {
+            event.preventDefault();
+            const rect = widget.getBoundingClientRect();
+            const pluginMode = (widgetModesRef.current && widgetModesRef.current[id])
+              || (pluginDef.modes && pluginDef.modes.defaultMode) || 'full';
+            resize = { id, px: event.clientX, py: event.clientY, w: rect.width, h: rect.height, plugin: true, def: pluginDef, mode: pluginMode };
+            window.addEventListener('pointermove', onResizeMove);
+            window.addEventListener('pointerup', onResizeUp);
+            return;
+          }
           if (target.closest('.dsh-widget-close') || target.closest('.dsh-widget-reset')
             || target.closest('.dsh-clip-bar')
             || target.closest('.dsh-np-btn') || target.closest('.dsh-np-modes')
@@ -13882,6 +14286,26 @@ const VV_OPTIONS = [
         const onResizeMove = (event) => {
           if (resize === null) return;
           const id = resize.id;
+          if (resize.plugin) {
+            const def = resize.def || {};
+            const min = def.minSize || { w: 120, h: 48 };
+            const max = def.maxSize || { w: 720, h: 480 };
+            const w = Math.max(min.w, Math.min(max.w, resize.w + event.clientX - resize.px));
+            const h = Math.max(min.h, Math.min(max.h, resize.h + event.clientY - resize.py));
+            pendingSize = { id, w: Math.round(w), h: Math.round(h), mode: resize.mode };
+            if (resizeFrame) return;
+            resizeFrame = window.requestAnimationFrame(() => {
+              resizeFrame = 0;
+              const next = pendingSize;
+              pendingSize = null;
+              if (!next) return;
+              setPluginSizes((previous) => ({
+                ...previous,
+                [next.id]: { ...(previous[next.id] || {}), [next.mode]: { w: next.w, h: next.h } },
+              }));
+            });
+            return;
+          }
           if (resize.np) {
             const w = Math.max(NP_MIN_W, Math.min(NP_MAX_W, resize.w + event.clientX - resize.px));
             const h = Math.max(NP_MIN_H, Math.min(NP_MAX_H, resize.h + event.clientY - resize.py));
@@ -13913,10 +14337,15 @@ const VV_OPTIONS = [
           window.removeEventListener('pointerup', onResizeUp);
           if (resizeFrame) { window.cancelAnimationFrame(resizeFrame); resizeFrame = 0; pendingSize = null; }
           const wasNotepad = Boolean(resize && resize.np);
+          const wasPlugin = Boolean(resize && resize.plugin);
+          const pluginDef = wasPlugin ? resize.def : null;
           resize = null;
           if (wasNotepad) setNpAnim('idle');
           try {
-            if (wasNotepad) window.localStorage.setItem(NP_SIZE_KEY, JSON.stringify(npSizeRef.current));
+            if (wasPlugin && pluginDef) {
+              const sizes = pluginSizesRef.current[pluginDef.id] || {};
+              if (Object.keys(sizes).length) window.localStorage.setItem(pluginDef.sizeKey, JSON.stringify({ v: 2, modes: sizes }));
+            } else if (wasNotepad) window.localStorage.setItem(NP_SIZE_KEY, JSON.stringify(npSizeRef.current));
             else window.localStorage.setItem(CLIP_SIZE_KEY, JSON.stringify(clipSizesRef.current));
           } catch (error) {
             /* ignore persistence errors */
@@ -14181,11 +14610,14 @@ const VV_OPTIONS = [
           },
         },
           editing ? h('div', { className: 'dsh-widget-list' },
-            WIDGET_REGISTRY
+            widgetDefs
               .filter((item) => !item.group || item.id === CLIP_IDS[0])
               .map((item) => {
                 const members = item.group ? CLIP_IDS : [item.id];
                 const hidden = members.every((id) => hiddenWidgets.indexOf(id) >= 0);
+                /* 3.0final：功能包组件自带模式定义（与本体的 WIDGET_MODES 同一个形状） */
+                const modeDef = WIDGET_MODES[item.id] || item.modes || null;
+                const modeValue = widgetModes[item.id] || (modeDef && modeDef.defaultMode);
                 const toggle = () => {
                   members.forEach((id) => setWidgetHidden(id, !hidden));
                   /* 重新打开剪贴板时，三个方块全部取消最小化 */
@@ -14209,7 +14641,7 @@ const VV_OPTIONS = [
                 },
                   h('span', null, item.label),
                   h('span', { className: 'dsh-widget-list-dot', 'aria-hidden': 'true' }),
-                  WIDGET_MODES[item.id]
+                  WIDGET_MODES[item.id] || item.modes
                     ? h('div', {
                       className: 'dsh-widget-modes',
                       'data-owner': item.id,
@@ -14217,12 +14649,12 @@ const VV_OPTIONS = [
                       'aria-label': item.label + ' 模式',
                       onClick: (event) => event.stopPropagation(),
                     },
-                      WIDGET_MODES[item.id].options.map((option) => h('div', {
+                      modeDef.options.map((option) => h('div', {
                         key: option.id,
                         className: 'dsh-widget-mode-row',
-                        'data-active': widgetModes[item.id] === option.id ? '' : undefined,
+                        'data-active': modeValue === option.id ? '' : undefined,
                         role: 'menuitemradio',
-                        'aria-checked': widgetModes[item.id] === option.id ? 'true' : 'false',
+                        'aria-checked': modeValue === option.id ? 'true' : 'false',
                         title: item.label + '：' + option.label,
                         onClick: (event) => {
                           event.stopPropagation();
@@ -14287,9 +14719,51 @@ const VV_OPTIONS = [
       );
       /* All HUD widgets stay in one portal so panels can cover them; React
          synthetic events still do not reach them, so drag/close are native. */
-      const widgetNodes = WIDGET_REGISTRY.map((item) => {
+      const widgetNodes = widgetDefs.map((item) => {
         if (!item || hiddenWidgets.indexOf(item.id) >= 0) return null;
         try {
+        /* 3.0final：功能包注册的组件——本体只给容器、编辑框和缩放把手，内容由 render 决定 */
+        if (item.plugin) {
+          const ratio = positions[item.id] || item.defaultRatio;
+          const modeDef = item.modes;
+          const mode = widgetModes[item.id] || (modeDef && modeDef.defaultMode) || 'full';
+          const storedModes = pluginSizes[item.id] || {};
+          const size = storedModes[mode] || (item.modeSizes && item.modeSizes[mode]) || item.defaultSize;
+          const minSize = item.minSize || { w: 120, h: 48 };
+          const width = Math.max(minSize.w, Math.round(size.w));
+          const height = Math.max(minSize.h, Math.round(size.h));
+          const x = Math.round(Math.max(0, Math.min(ratio.rx * viewport.w, Math.max(0, viewport.w - width))));
+          const y = Math.round(Math.max(0, Math.min(ratio.ry * viewport.h, Math.max(0, viewport.h - height))));
+          let body = null;
+          try {
+            body = item.render({ editing, mode, minimal: mode === 'minimal' || /-min$/.test(mode), size: { w: width, h: height } });
+          } catch (error) {
+            try { console.error('[dsh-exv] plugin widget render failed', item.id, error); } catch (ignored) { /* ignore */ }
+            body = h('div', { className: 'dsh-widget-plugin-body' }, '组件渲染失败');
+          }
+          return h('div', {
+            key: item.id,
+            className: editing ? 'dsh-widget is-editing dsh-widget-plugin' : 'dsh-widget dsh-widget-plugin',
+            'data-widget-id': item.id,
+            'data-plugin-widget': '',
+            style: { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` },
+            title: item.label,
+          },
+            editing ? h('button', { type: 'button', className: 'dsh-widget-reset', 'data-widget-reset': '', title: '恢复默认大小' },
+              h('svg', { viewBox: '0 0 12 12', 'aria-hidden': 'true' },
+                h('path', { d: 'M9.4 4.3A3.9 3.9 0 1 0 9.8 6.8', fill: 'none', stroke: 'currentColor', strokeWidth: '1.3' }),
+                h('path', { d: 'M9.7 1.7V4.5H6.9', fill: 'none', stroke: 'currentColor', strokeWidth: '1.3' }))) : null,
+            h('div', { className: 'dsh-widget-plugin-body' }, body),
+            editing ? h('div', { className: 'dsh-widget-edit' }, h('div', { className: 'dsh-widget-name' }, item.editLabel)) : null,
+            editing ? h('button', {
+              type: 'button',
+              className: 'dsh-widget-close',
+              title: '关闭' + item.label + '组件',
+              'aria-label': '关闭' + item.label + '组件',
+            }, '×') : null,
+            editing ? h('div', { className: 'dsh-plugin-resize', 'data-plugin-resize': '', title: '拖动调整大小' }) : null
+          );
+        }
         const ratio = positions[item.id] || item.defaultRatio;
         const x = Math.round(Math.max(0, Math.min(ratio.rx * viewport.w, Math.max(0, viewport.w - 310))));
         const y = Math.round(Math.max(0, Math.min(ratio.ry * viewport.h, Math.max(0, viewport.h - 170))));
