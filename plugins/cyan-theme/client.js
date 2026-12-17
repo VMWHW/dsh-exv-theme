@@ -608,8 +608,33 @@ const THEME_DEFAULTS = {
         if (saved) current = themeNormalize(JSON.parse(saved));
       } catch (error) { /* 配置损坏时回落默认*/ }
       let saveTimer = 0;
+      let saveDirty = false;
       const listeners = new Set();
       const snapshot = () => themeClone(current);
+      /* 第48棒（「更换预设后重启有概率掉特效」排查）：patch 原来是 120ms 防抖后才写 localStorage，
+         若使用者点完应用/保存就立刻重启，定时器来不及跑，最后一次配置（含特效开关）就丢了。
+         现在保留 120ms 防抖，但记 saveDirty；pagehide / beforeunload / 页面隐藏时同步 flush 落盘，
+         存储对象也暴露 flush() 供显式调用。两份内嵌 store（cyan / parallax）同步改。 */
+      const persist = () => {
+        try {
+          window.clearTimeout(saveTimer);
+          saveTimer = 0;
+          if (!saveDirty) return;
+          window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current));
+          saveDirty = false;
+        } catch (error) { /* ignore */ }
+      };
+      try {
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('pagehide', persist);
+          window.addEventListener('beforeunload', persist);
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', () => {
+            try { if (document.visibilityState === 'hidden') persist(); } catch (error) { /* ignore */ }
+          });
+        }
+      } catch (error) { /* ignore */ }
       const emit = () => {
         const next = snapshot();
         listeners.forEach((listener) => {
@@ -621,21 +646,22 @@ const THEME_DEFAULTS = {
         version: THEME_VERSION,
         defaults: themeClone(THEME_DEFAULTS),
         get: snapshot,
+        flush: persist,
         patch(partial) {
           const source = partial && typeof partial === 'object' ? partial : {};
           current = themeNormalize(themeMerge(current, source));
           try {
             window.clearTimeout(saveTimer);
-            saveTimer = window.setTimeout(() => {
-              try { window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
-            }, 120);
-          } catch (error) { /* ignore */ }
+            saveDirty = true;
+            saveTimer = window.setTimeout(persist, 120);
+          } catch (error) { saveDirty = true; }
           emit();
           return snapshot();
         },
         reset() {
           current = themeNormalize(null);
-          try { window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
+          saveDirty = false;
+          try { window.clearTimeout(saveTimer); saveTimer = 0; window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
           emit();
           return snapshot();
         },
@@ -760,16 +786,18 @@ const THEME_DEFAULTS = {
        屏幕外的历史消息不参与布局与绘制。 */
     const PERF_GLASS_KEY = 'dsh-exv-perf-glass.v1';
     const PERF_CV_KEY = 'dsh-exv-perf-cv';
-    const PERF_GLASS_DEFAULT = { composer: 'auto', side: true };
+    const PERF_GLASS_DEFAULT = { composer: 'auto', side: true, session: true };
     const perfGlassListeners = new Set();
     const perfCvListeners = new Set();
     const readPerfGlass = () => {
-      const value = { composer: PERF_GLASS_DEFAULT.composer, side: PERF_GLASS_DEFAULT.side };
+      const value = { composer: PERF_GLASS_DEFAULT.composer, side: PERF_GLASS_DEFAULT.side, session: PERF_GLASS_DEFAULT.session };
       try {
         const raw = JSON.parse(window.localStorage.getItem(PERF_GLASS_KEY) || 'null');
         if (raw && typeof raw === 'object') {
           if (raw.composer === 'on' || raw.composer === 'off' || raw.composer === 'auto') value.composer = raw.composer;
           if (raw.side === false) value.side = false;
+          /* 第47棒：旧存档没有 session 字段时默认开（保持已验收的毛玻璃）；只有明确 false 才关。 */
+          if (raw.session === false) value.session = false;
         }
       } catch (error) { /* 坏值按默认走 */ }
       return value;
@@ -785,6 +813,7 @@ const THEME_DEFAULTS = {
         const root = document.documentElement;
         root.setAttribute('data-dsh-glass-composer', glass.composer);
         root.setAttribute('data-dsh-glass-side', glass.side ? 'on' : 'off');
+        root.setAttribute('data-dsh-glass-panel', glass.session ? 'on' : 'off');
         root.setAttribute('data-dsh-perf-cv', cv ? 'on' : 'off');
       } catch (error) { /* ignore */ }
     };
@@ -2108,8 +2137,10 @@ const VV_OPTIONS = [
       '  --dsw-alias-toast-label: var(--dsh-accent) !important;',
       '  --dsw-alias-tooltip-key-bg: rgba(var(--dsh-accent-rgb), 0.22) !important;',
       '  --dsw-alias-bg-document-selection: rgba(var(--dsh-accent-rgb), 0.40) !important;',
-      '  --dsw-specific-menu: rgba(0, 0, 0, 0.55) !important;',
-      '  --dsw-menu-surface-fill: rgba(0, 0, 0, 0.55) !important;',
+      /* 第47棒（vv 实机反馈）：0.55 的旧菜单填充 + 模糊仍会让下层文字透出来，尤其在设置页的青字卡片上混成两层。
+         新版 rc.3 的 MenuSurface 材质直接吃这两个变量：提到 0.97，底下文字基本不可见，只留原有描边/阴影。 */
+      '  --dsw-specific-menu: rgba(var(--dsh-bg-base-rgb), 0.97) !important;',
+      '  --dsw-menu-surface-fill: rgba(var(--dsh-bg-base-rgb), 0.97) !important;',
       '  --dsw-elevation-stroke-color: rgba(var(--dsh-accent-text-rgb), 0.85) !important;',
       '  --dsh-scrollbar-thumb: rgba(var(--dsh-accent-rgb), 0.45) !important;',
       '  --dsh-scrollbar-thumb-hover: rgba(var(--dsh-accent-rgb), 0.80) !important;',
@@ -2182,7 +2213,10 @@ const VV_OPTIONS = [
            · L 的颜色**不变**，四角整体沿 45° 往外走 3px（inset 0 → -3px），高亮结束回到原位；
            · 按钮本体照旧纯色填充（--dsh-accent-text）+ 内容转黑，填充这条我们自己兜一层，
              因为每轮回复后面那四个反馈按钮吃不到宿主的通用高亮；
-           · L 要小：腿长 6px、粗 1.5px，免得四条腿连成一个方框。 */
+           · L 要小：            · L 要小：横杠 7px、粗 1.5px；竖杠要画 8.5px（= 7 + 粗度）——两臂共用角点，
+              竖杠会被横杠那 1.5px 粗度盖掉一截，所以多给它一个粗度才和横杠等长。
+              第44棒（vv 2026-12-11，第 2 项）改的就是这条：原来横竖都是 6px，
+              竖杠可见只剩 4.5px，22px 的小按钮上看着像个 T（vv 截图里量到「横 6 / 竖 4」）。 */
       '[data-dsh-plate="1"] { position: relative; }',
       '[data-dsh-plate="1"]::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: .8;'
         + ' transition: inset .3s cubic-bezier(.4, 0, .2, 1), opacity .16s ease;'
@@ -2191,7 +2225,7 @@ const VV_OPTIONS = [
         + ' linear-gradient(rgba(var(--dsh-accent-rgb), .9), rgba(var(--dsh-accent-rgb), .9)), linear-gradient(rgba(var(--dsh-accent-rgb), .9), rgba(var(--dsh-accent-rgb), .9)),'
         + ' linear-gradient(rgba(var(--dsh-accent-rgb), .9), rgba(var(--dsh-accent-rgb), .9)), linear-gradient(rgba(var(--dsh-accent-rgb), .9), rgba(var(--dsh-accent-rgb), .9));'
         + ' background-repeat: no-repeat;'
-        + ' background-size: 6px 1.5px, 1.5px 6px, 6px 1.5px, 1.5px 6px, 6px 1.5px, 1.5px 6px, 6px 1.5px, 1.5px 6px;'
+        + ' background-size: 7px 1.5px, 1.5px 8.5px, 7px 1.5px, 1.5px 8.5px, 7px 1.5px, 1.5px 8.5px, 7px 1.5px, 1.5px 8.5px;'
         + ' background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom; }',
       '[data-dsh-plate="1"]:is(:hover, :focus-visible)::after { inset: -3px; opacity: 1; }',
       /* 填充兜底：宿主的通用 hover 规则管不到「每轮回复后的四个反馈按钮」（它们被宿主自己的规则压住了），
@@ -2402,6 +2436,175 @@ const VV_OPTIONS = [
       '  color: var(--dsh-accent-ink-soft) !important;',
       '}',
       ':is(button, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="treeitem"]):hover:not(:disabled):not([class*="brand"]) :where(*) { color: var(--dsh-accent-ink-soft) !important; }',
+      /* 第47棒（vv 实机截图定稿）：侧栏「更多」未固定入口的整行亮块与右侧图钉来自两个独立按钮；常规全局 hover 把左侧文字区
+         填成实心主色+墨字，右侧独立图钉只露主色图标，像高亮条缺了一块。这里只对这类入口取消左侧的实心填充：
+         文字区用更柔和的主题交互底（深青底 rgba(主色,.18) + 主色字/图标），图钉仍是独立动作按钮——普通行悬停时
+         显示为主色图钉，鼠标直接悬停在图钉上（或被键盘聚焦）时走它自己的实心主色+墨色图钉高亮。 */
+      '[role="menu"] [class*="_sidebarEntry"]:is(:hover, :focus-within) > :first-child > button { background-color: var(--dsw-alias-interactive-bg-hover, rgba(var(--dsh-accent-rgb), 0.18)) !important; color: var(--dsh-accent-text) !important; }',
+      '[role="menu"] [class*="_sidebarEntry"]:is(:hover, :focus-within) > :first-child > button :where(*) { color: var(--dsh-accent-text) !important; }',
+      '[role="menu"] [class*="_sidebarEntry"] [class*="_pinButton"]:focus-visible { background-color: var(--dsh-accent-text) !important; color: var(--dsh-accent-ink-soft) !important; }',
+      '[role="menu"] [class*="_sidebarEntry"] [class*="_pinButton"]:focus-visible :where(*) { color: var(--dsh-accent-ink-soft) !important; }',
+      /* 第47棒（vv 实机截图定位到真凶）：已固定到左侧栏的入口是 div.panelEntry > button.panelRow + 兄弟 button.panelUnpin
+         （不是「更多」菜单里的 sidebarEntry）；上两轮只改了菜单项，所以固定行仍是全局实心主色+墨字，右侧图钉区被切成另一块。
+         这次按实际 DOM：整条 panelEntry（含右侧图钉所在一格）一起铺柔和深青底；主按钮自身透明、文字/图标主色；
+         图钉按钮不动它自己的直接悬停——鼠标移到图钉上仍由全局规则给实心主色底+墨色图钉（图二），键盘聚焦图钉同理。
+         用重复属性抬高优先级，确保压过全局 :is(...):hover:not... 的 !important。 */
+      'div[class*="_panelEntry"]:has(> button[class*="_panelUnpin"])[class*="_panelEntry"]:is(:hover, :focus-within) { background-color: var(--dsw-alias-interactive-bg-hover, rgba(var(--dsh-accent-rgb), 0.18)) !important; }',
+      'div[class*="_panelEntry"]:has(> button[class*="_panelUnpin"])[class*="_panelEntry"]:is(:hover, :focus-within) > button[class*="_panelRow"][class*="_panelRow"] { background-color: transparent !important; color: var(--dsh-accent-text) !important; }',
+      'div[class*="_panelEntry"]:has(> button[class*="_panelUnpin"])[class*="_panelEntry"]:is(:hover, :focus-within) > button[class*="_panelRow"][class*="_panelRow"] :where(*) { color: var(--dsh-accent-text) !important; }',
+      'div[class*="_panelEntry"]:has(> button[class*="_panelUnpin"])[class*="_panelEntry"] > button[class*="_panelUnpin"]:focus-visible { background-color: var(--dsh-accent-text) !important; color: var(--dsh-accent-ink-soft) !important; }',
+      'div[class*="_panelEntry"]:has(> button[class*="_panelUnpin"])[class*="_panelEntry"] > button[class*="_panelUnpin"]:focus-visible :where(*) { color: var(--dsh-accent-ink-soft) !important; }',
+      /* 第47棒第四步：新版会话面板（rc.3 dsh-client-ui-session-panel）。只用稳定 data 属性，不写新哈希。
+         面板本体：宿主用 10% 青的 layer-1，亮色 Live2D 会从行文字下穿过；改成黑青磨砂（82% 深底+blur22）与主设置/页面底板同族，
+         保留宿主位置/宽度/滚动/动画，只补底色、主色描边与顶部柔光。 */
+      '[data-session-panel] { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.82) !important; background-image: radial-gradient(120% 70% at 100% 0%, rgba(var(--dsh-accent-rgb), 0.10), rgba(var(--dsh-accent-rgb), 0) 62%), linear-gradient(180deg, rgba(var(--dsh-accent-rgb), 0.055), rgba(var(--dsh-accent-rgb), 0) 96px) !important; -webkit-backdrop-filter: blur(22px) saturate(1.15); backdrop-filter: blur(22px) saturate(1.15); outline: 1px solid rgba(var(--dsh-accent-rgb), 0.58) !important; outline-offset: -1px !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.20), 0 0 26px rgba(var(--dsh-accent-rgb), 0.14), 0 16px 44px rgba(0, 0, 0, 0.52) !important; }',
+      /* 性能设置 → 毛玻璃 → 会话面板开关（默认开）：关掉后不再实时采样背后像素，改近实底 94% 黑青，文字仍清楚。 */
+      'html[data-dsh-glass-panel="off"] [data-session-panel] { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.94) !important; }',
+      /* 入口统一：标题栏「会话面板」触发键由 sweepAll 挂上同一 data-dsh-plate，沿用旁边两键的四角 L。
+         第48棒（vv 实机反馈）：展开态只保留淡青底 + 主色图标表明 active；四角铭牌静息/展开都是 inset:0、opacity:.8，
+         外扩只归已有的 [data-dsh-plate="1"]:is(:hover,:focus-visible)::after —— 不再给 aria-expanded=true 常驻 -3px 外扩，
+         否则面板一展开入口键就比旁边两键大一号。 */
+      'button[data-session-panel-toggle][aria-expanded="true"] { background-color: rgba(var(--dsh-accent-rgb), 0.16) !important; color: var(--dsh-accent-text) !important; }',
+      'button[data-session-panel-toggle][aria-expanded="true"] :where(*) { color: inherit !important; }',
+      /* 第48棒：面板入口键（含收起态会话岛）的过渡与运行态。运行中：四角铭牌内沿补一圈主色描边+柔光，分段图标/计数/分隔线统一到主色体系。 */
+      'button[data-session-panel-toggle] { transition: background-color .2s ease, color .2s ease, border-color .2s ease; }',
+      'button[data-session-panel-toggle][data-running] { color: var(--dsh-accent-text) !important; }',
+      'button[data-session-panel-toggle][data-running][aria-expanded="false"] { background-color: rgba(var(--dsh-accent-rgb), 0.10) !important; }',
+      'button[data-session-panel-toggle][data-running] [class*="_glow"] { color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.52), 0 0 9px rgba(var(--dsh-accent-rgb), 0.26) !important; }',
+      'button[data-session-panel-toggle][data-running] [class*="_part"] > [class*="_icon"] { color: var(--dsh-accent-text) !important; filter: drop-shadow(0 0 4px rgba(var(--dsh-accent-rgb), 0.35)); }',
+      'button[data-session-panel-toggle][data-running] [class*="_part"] > [class*="_title"] { color: rgba(var(--dsh-accent-text-rgb), 0.92) !important; font-weight: 500; letter-spacing: 0.02em; }',
+      'button[data-session-panel-toggle][data-running] [class*="_count"] { color: var(--dsh-accent-text) !important; font-weight: 700 !important; text-shadow: 0 0 8px rgba(var(--dsh-accent-rgb), 0.45); }',
+      'button[data-session-panel-toggle][data-running] [class*="_part"]::before { background-color: rgba(var(--dsh-accent-rgb), 0.55) !important; }',
+      /* vv 实机反馈（图）：会话面板里只给文字/标题上亮块很难受，干脆不加悬停高亮。这里把面板内“纯文字/标题型”按钮
+         （区域标题 headToggle、环境折叠/分组折叠 body、活动行文本区 rowBody、活动区折叠键 foldButton）的全局实心反色
+         全部压回透明底、继承原字色；末尾独立的图标动作键（停止/跳转/更多等）不在此列，仍保留自己的实心主色反馈。 */
+      '[data-session-panel] button[class*="_headToggle"]:hover:not(:disabled), [data-session-panel] [data-activity-row] > button[class*="_rowBody"]:hover:not(:disabled), [data-session-panel] button[data-activity-fold]:hover:not(:disabled), [data-session-panel] [data-session-panel-row] > button[data-row-part="body"]:hover:not(:disabled) { background-color: transparent !important; color: inherit !important; box-shadow: none !important; }',
+      '[data-session-panel] button[class*="_headToggle"]:hover:not(:disabled) :where(*), [data-session-panel] [data-activity-row] > button[class*="_rowBody"]:hover:not(:disabled) :where(*), [data-session-panel] button[data-activity-fold]:hover:not(:disabled) :where(*), [data-session-panel] [data-session-panel-row] > button[data-row-part="body"]:hover:not(:disabled) :where(*) { color: inherit !important; }',
+      '[data-session-panel] [data-session-panel-row][role="button"][role="button"]:hover:not(:disabled) { background-color: transparent !important; color: inherit !important; box-shadow: none !important; }',
+      '[data-session-panel] [data-session-panel-row][role="button"][role="button"]:hover:not(:disabled) :where(*) { color: inherit !important; }',
+      /* ===== 第48棒：会话面板深化（rc.3 dsh-client-ui-session-panel；仍只用稳定 data 属性 + 原模块类名后缀）。
+         口径延续已验收的「黑青磨砂 + 主色描边/字、文字行不亮块」；不改宿主定位/宽度/滚动/手势逻辑，只补表皮、状态与可访问性。 */
+      /* A. 外壳：细滚动条用主色微光；浮层态（data-session-panel=overlay）比停靠态更实、阴影更沉以区分层级。 */
+      '[data-session-panel] { --dsh-scrollbar-thumb: rgba(var(--dsh-accent-rgb), 0.32) !important; --dsh-scrollbar-thumb-hover: rgba(var(--dsh-accent-rgb), 0.58) !important; }',
+      '[data-session-panel][data-session-panel="overlay"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.88) !important; outline: 1px solid rgba(var(--dsh-accent-rgb), 0.72) !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.24), 0 0 34px rgba(var(--dsh-accent-rgb), 0.22), 0 24px 60px rgba(0, 0, 0, 0.62) !important; }',
+      '@keyframes dsh-exv-panel-enter { from { opacity: 0; transform: translateX(6px) scale(.985); } to { opacity: 1; transform: translateX(0) scale(1); } }',
+      '@keyframes dsh-exv-panel-exit { from { opacity: 1; transform: translateX(0) scale(1); } to { opacity: 0; transform: translateX(6px) scale(.985); } }',
+      '[data-session-panel][data-session-panel-motion="enter"] { animation: dsh-exv-panel-enter .22s cubic-bezier(.2, .8, .2, 1) both !important; transform-origin: top right; }',
+      '[data-session-panel][data-session-panel-motion="exit"] { animation: dsh-exv-panel-exit .15s cubic-bezier(.4, 0, 1, 1) both !important; pointer-events: none; }',
+      /* 第48棒（vv 实测「打开会话面板时整个窗口闪现一下横向滚动条」）：主会话滚动容器 [data-conversation-scroll] 是 overflow-y:auto，
+         CSS 会把 overflow-x 的 visible 计算成 auto。宿主进场是 translateX(var(--panel-edge)=8px)，正好收到 right:8px 内沿；
+         本棒自绘进出场误写了 10px，右沿越出 2px → 输入框下方那条全局横向滚动条闪一下并挤动整屏。自绘位移已收回到 6px，
+         这里再给主会话滚动容器锁 overflow-x:clip：之后任何子元素（面板、悬停外扩角标、卡片光环等）短暂越界都不再触发横向滚动条，
+         纵向滚动、sticky 输入框与 8px 停靠余量都不受影响。 */
+      '[data-conversation-scroll] { overflow-x: clip !important; }',
+      /* ===== 第48棒 P2-①：CUA 自动电脑操作（rc.3 默认启用；真实类名前缀随构建变，这里认结构 + 类名后缀 + 稳定 data 属性）。
+         范围：浮窗 app-cast（实时预览）→ 虚拟指针 cua-animations → 聊天里的动作行 → 首次使用提示 → 插件详情里的权限设置 → 面板活动行图标。
+         统一到「黑青磨砂 + 主色细描边/字 + 四角 L」；宿主拖拽/缩放/焦点/降低动态效果逻辑都不碰。 */
+      /* 1) 实时预览浮窗（dsh-app-cast FloatLayer，portal 到 body）：section._panel > div._surface 是画面容器。 */
+      'section[class*="_panel"]:has(> div[class*="_surface"]) { --dsw-alias-trajectory-accent: var(--dsh-accent-text) !important; }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) > div[class*="_surface"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.90) !important; background-image: radial-gradient(120% 90% at 100% 0%, rgba(var(--dsh-accent-rgb), 0.10), rgba(var(--dsh-accent-rgb), 0) 62%) !important; outline: 1px solid rgba(var(--dsh-accent-rgb), 0.68) !important; outline-offset: -1px !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.22), 0 0 26px rgba(var(--dsh-accent-rgb), 0.20), 0 18px 46px rgba(0, 0, 0, 0.62) !important; }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) > div[class*="_surface"]::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0.92; background-image: linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)), linear-gradient(rgba(var(--dsh-accent-rgb), 0.95), rgba(var(--dsh-accent-rgb), 0.95)); background-repeat: no-repeat; background-size: 14px 2px, 2px 16px, 14px 2px, 2px 16px, 14px 2px, 2px 16px, 14px 2px, 2px 16px; background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom; }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) > div[class*="_surface"] > [class*="_caption"] { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.74) !important; background-image: linear-gradient(180deg, rgba(var(--dsh-accent-rgb), 0.07), rgba(var(--dsh-accent-rgb), 0) 100%) !important; -webkit-backdrop-filter: blur(10px) saturate(1.15) !important; backdrop-filter: blur(10px) saturate(1.15) !important; border-top: 1px solid rgba(var(--dsh-accent-rgb), 0.36) !important; letter-spacing: 0.03em; text-shadow: 0 0 10px rgba(var(--dsh-accent-rgb), 0.25); }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) > div[class*="_surface"] [class*="_spinner"] { color: var(--dsh-accent-text) !important; filter: drop-shadow(0 0 6px rgba(var(--dsh-accent-rgb), 0.50)); }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) [class*="_notice"] { color: rgba(var(--dsh-accent-text-rgb), 0.86) !important; }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) [class*="_actions"] button { background-color: rgba(var(--dsh-accent-rgb), 0.10) !important; color: var(--dsh-accent-text) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.55) !important; padding: 3px 12px !important; font-size: 12px !important; font-weight: 500 !important; letter-spacing: 0.04em; }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) > button[class*="_close"] { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.78) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.55) !important; -webkit-backdrop-filter: blur(10px) saturate(1.15); backdrop-filter: blur(10px) saturate(1.15); box-shadow: 0 0 12px rgba(var(--dsh-accent-rgb), 0.20), 0 6px 16px rgba(0, 0, 0, 0.45) !important; }',
+      /* 2) 虚拟指针（dsh-cua-animations，画在预览浮窗的 overlay 里）：轨迹线与点击涟漪用主色；箭头素材原本是蓝色渐变，色相旋到主题青并带柔光。 */
+      'section[class*="_panel"]:has(> div[class*="_surface"]) [class*="_overlay"] [class*="_ripple"] { box-shadow: 0 0 10px rgba(var(--dsh-accent-rgb), 0.55); }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) [class*="_overlay"] [class*="_trace"] { filter: drop-shadow(0 0 4px rgba(var(--dsh-accent-rgb), 0.55)); }',
+      'section[class*="_panel"]:has(> div[class*="_surface"]) [class*="_overlay"] [class*="_tip"] { filter: hue-rotate(-37deg) saturate(1.25) brightness(1.18) drop-shadow(0 0 3px rgba(var(--dsh-accent-rgb), 0.55)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55)) !important; }',
+      /* 3) 聊天流里的 CUA 动作行（dsh-cua ActionRow）：展开后的 IN/OUT 卡沿用代码块黑青底 + 主色细描边；错误红保留；Inspect 胶囊单独主色细边。 */
+      'div[data-tool][data-state] [class*="_ioCard"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.88) !important; background-image: linear-gradient(180deg, rgba(var(--dsh-accent-rgb), 0.045), rgba(var(--dsh-accent-rgb), 0) 64px) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.34) !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.14), 0 6px 18px rgba(0, 0, 0, 0.30); }',
+      'div[data-tool][data-state] [class*="_ioCard"] [class*="_ioDivider"] { background-color: rgba(var(--dsh-accent-rgb), 0.22) !important; }',
+      'div[data-tool][data-state] [class*="_ioCard"] [class*="_ioLabel"] { color: rgba(var(--dsh-accent-text-rgb), 0.62) !important; letter-spacing: 0.10em; font-weight: 600; }',
+      'div[data-tool][data-state] [class*="_ioCard"] [class*="_ioText"] { color: rgba(var(--dsh-accent-text-rgb), 0.86) !important; }',
+      'div[data-tool][data-state] [class*="_ioCard"] [class*="_ioText"][data-error] { color: var(--dsw-alias-state-error-primary) !important; }',
+      'div[data-tool][data-state] button[class*="_inspectButton"] { border: 1px solid rgba(var(--dsh-accent-rgb), 0.50) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.72) !important; color: rgba(var(--dsh-accent-text-rgb), 0.86) !important; letter-spacing: 0.04em; }',
+      /* 4) CUA 首次使用提示（conversation.composer 槽里的 [data-cua-first-use]）：卡片改成黑青磨砂 + 主色描边；正文亮暗分层。 */
+      '[data-cua-first-use] [class*="_card"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.86) !important; background-image: radial-gradient(120% 80% at 100% 0%, rgba(var(--dsh-accent-rgb), 0.10), rgba(var(--dsh-accent-rgb), 0) 64%) !important; outline: 1px solid rgba(var(--dsh-accent-rgb), 0.58) !important; outline-offset: -1px !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.20), 0 0 24px rgba(var(--dsh-accent-rgb), 0.14), 0 16px 40px rgba(0, 0, 0, 0.50) !important; -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }',
+      '[data-cua-first-use] [class*="_headerIcon"] { filter: drop-shadow(0 0 6px rgba(var(--dsh-accent-rgb), 0.35)); }',
+      '[data-cua-first-use] [class*="_title"] { color: var(--dsh-accent-text) !important; font-weight: 600 !important; letter-spacing: 0.02em; }',
+      '[data-cua-first-use] [class*="_itemLabel"] { color: rgba(var(--dsh-accent-text-rgb), 0.94) !important; }',
+      '[data-cua-first-use] [class*="_lead"], [data-cua-first-use] [class*="_itemBody"], [data-cua-first-use] [class*="_hint"] { color: rgba(var(--dsh-accent-text-rgb), 0.80) !important; }',
+      '[data-cua-first-use] [class*="_item"]::before { background-color: var(--dsh-accent-text) !important; box-shadow: 0 0 6px rgba(var(--dsh-accent-rgb), 0.65); }',
+      /* 5) 插件详情里的 CUA 权限设置（[data-cua-settings]）：卡片/应用徽标沿用主色细描边深底；警告橙、危险红原样保留。 */
+      '[data-cua-settings] [class*="_card"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.34) !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.12); }',
+      '[data-cua-settings] [class*="_card"] > * + * { border-top-color: rgba(var(--dsh-accent-rgb), 0.20) !important; }',
+      '[data-cua-settings] [class*="_applicationBadge"] { background-color: rgba(var(--dsh-accent-rgb), 0.08) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.36) !important; }',
+      /* 第48棒（vv 实机截图反馈）：CUA 活动行的应用图标（data-activity-item-icon）不再加自绘背景/外框，还原宿主原图标。 */
+      /* ===== 第48棒 P2-②：其余可选/实验功能的可见皮面（只在对应功能被启用/打开时命中；不改任何开关或实验状态）。 */
+      /* 1) 会话续跑恢复卡（dsh-session-auto-resume RecoveryCard，挂 shell.overlay；rc.3 类名前缀 nAwbUW_）：原为未上色的 layer-2 浮卡，
+         改成与面板同族的黑青磨砂 + 主色细描边 + 顶部柔光；标题主色加宽、进度条主色微光；会话标题按钮 hover 只变主色+下划线，不铺实心块。 */
+      'section[class*="nAwbUW_panel"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.88) !important; background-image: radial-gradient(120% 80% at 100% 0%, rgba(var(--dsh-accent-rgb), 0.10), rgba(var(--dsh-accent-rgb), 0) 62%), linear-gradient(180deg, rgba(var(--dsh-accent-rgb), 0.05), rgba(var(--dsh-accent-rgb), 0) 96px) !important; outline: 1px solid rgba(var(--dsh-accent-rgb), 0.58) !important; outline-offset: -1px !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.20), 0 0 26px rgba(var(--dsh-accent-rgb), 0.16), 0 18px 46px rgba(0, 0, 0, 0.58) !important; -webkit-backdrop-filter: blur(20px) saturate(1.15); backdrop-filter: blur(20px) saturate(1.15); }',
+      'section[class*="nAwbUW_panel"] h2[class*="nAwbUW_heading"] { color: var(--dsh-accent-text) !important; font-weight: 600 !important; letter-spacing: 0.04em; }',
+      'section[class*="nAwbUW_panel"] [class*="nAwbUW_hint"], section[class*="nAwbUW_panel"] [class*="nAwbUW_reason"], section[class*="nAwbUW_panel"] [class*="nAwbUW_status"] { color: rgba(var(--dsh-accent-text-rgb), 0.78) !important; }',
+      'section[class*="nAwbUW_panel"] [class*="nAwbUW_section"] + [class*="nAwbUW_section"], section[class*="nAwbUW_panel"] [class*="nAwbUW_run"] + [class*="nAwbUW_run"] { border-top-color: rgba(var(--dsh-accent-rgb), 0.22) !important; }',
+      'section[class*="nAwbUW_panel"] button[class*="nAwbUW_title"]:hover:not(:disabled) { background-color: transparent !important; color: var(--dsh-accent-text) !important; text-decoration: underline; box-shadow: none !important; }',
+      'section[class*="nAwbUW_panel"] button[class*="nAwbUW_title"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
+      'section[class*="nAwbUW_panel"] [class*="nAwbUW_track"] { background-color: rgba(var(--dsh-accent-rgb), 0.16) !important; }',
+      'section[class*="nAwbUW_panel"] [class*="nAwbUW_fill"] { background-color: var(--dsh-accent-text) !important; box-shadow: 0 0 8px rgba(var(--dsh-accent-rgb), 0.55); }',
+      /* 2) 插件市场的「发现」列表与详情（dsh-client-ui-plugin-market；稳定钩子 data-market-entry / data-market-detail）：原为透明行 + 标题按钮悬停实心青块，
+         改成 HUD 小卡：深底 + 淡主色细边 + hover 左侧主色条/柔光；图标格主色细描边；卡片标题、详情面包屑 hover 只变主色不铺块。 */
+      '[data-market-entry] { margin: 0 !important; padding: 8px 10px !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.20) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.42) !important; transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease; }',
+      '[data-market-entry]:hover { background-color: rgba(var(--dsh-accent-rgb), 0.10) !important; border-color: rgba(var(--dsh-accent-rgb), 0.50) !important; box-shadow: inset 2px 0 0 var(--dsh-accent-text), 0 0 14px rgba(var(--dsh-accent-rgb), 0.10); }',
+      '[data-market-entry] [class*="_icon"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.42) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 12px rgba(var(--dsh-accent-rgb), 0.08); }',
+      '[data-market-entry] button[class*="_cardOpen"]:hover:not(:disabled) { background-color: transparent !important; color: var(--dsh-accent-text) !important; box-shadow: none !important; }',
+      '[data-market-entry] button[class*="_cardOpen"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
+      '[data-market-entry] [class*="_description"] { color: rgba(var(--dsh-accent-text-rgb), 0.66) !important; }',
+      '[data-market-detail] button[class*="_crumb"]:hover:not(:disabled) { background-color: transparent !important; color: var(--dsh-accent-text) !important; box-shadow: none !important; }',
+      '[data-market-detail] [class*="_detailTitle"] { color: var(--dsh-accent-text) !important; font-weight: 600 !important; letter-spacing: 0.02em; }',
+      '[data-market-detail] [class*="_facts"] div { border-bottom-color: rgba(var(--dsh-accent-rgb), 0.18) !important; }',
+      /* 3) 连接器中心列表（dsh-client-ui-connectors；稳定钩子 data-connector）：与市场卡同一套 HUD 行——图标格主色细描边、行 hover 柔和底+左主色条，
+         行内标题按钮 hover 只变主色（不铺实心块）；自定义服务器/导入弹窗沿用已验收的对话框与表单样式。 */
+      '[data-connector] { margin: 0 !important; padding: 8px 12px !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.18) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.40) !important; transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease; }',
+      '[data-connector]:hover { background-color: rgba(var(--dsh-accent-rgb), 0.10) !important; border-color: rgba(var(--dsh-accent-rgb), 0.46) !important; box-shadow: inset 2px 0 0 var(--dsh-accent-text); }',
+      '[data-connector] [class*="_icon"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.42) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 12px rgba(var(--dsh-accent-rgb), 0.08); }',
+      '[data-connector] button[class*="_open"]:hover:not(:disabled) { background-color: transparent !important; color: var(--dsh-accent-text) !important; box-shadow: none !important; }',
+      '[data-connector] button[class*="_open"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
+      '[data-connector] [class*="_description"] { color: rgba(var(--dsh-accent-text-rgb), 0.66) !important; }',
+      /* 4) CoT 译文工具条（profile 里已启用的 cot-translation 实验包；data-cot-translation）：切换原文/译文是文字型小按钮，hover 改柔和主色描边底，不铺实心块；失败文字用错误红。 */
+      '[data-cot-translation] button[class*="_viewToggle"]:hover:not(:disabled) { background-color: rgba(var(--dsh-accent-rgb), 0.10) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.36); }',
+      '[data-cot-translation] button[class*="_viewToggle"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
+      '[data-cot-translation] [class*="_failure"] { color: var(--dsw-alias-state-error-primary) !important; }',
+      /* B. 分栏：细分隔线换成淡主色；栏目标题微距拉宽、计数徽标做成主色细描边胶囊（和 HUD 卡片同一族）。 */
+      '[data-session-panel] > [data-session-panel-section] { border-top-color: rgba(var(--dsh-accent-rgb), 0.22) !important; }',
+      '[data-session-panel] [data-session-panel-section] > [class*="_head"] [class*="_title"] { color: rgba(var(--dsh-accent-text-rgb), 0.92) !important; font-weight: 600 !important; letter-spacing: 0.08em; }',
+      '[data-session-panel] [data-section-fold-icon] { color: rgba(var(--dsh-accent-rgb), 0.78) !important; }',
+      '[data-session-panel] [data-activity-badge] { background-color: rgba(var(--dsh-accent-rgb), 0.14) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.50), 0 0 8px rgba(var(--dsh-accent-rgb), 0.10); font-weight: 600 !important; letter-spacing: 0.02em; }',
+      /* C. 行：文字/标题型按钮 hover 保持透明（见上），这里只做层次：工作目录名亮、父路径暗；时间与动作图标做低对比；状态色保留语义。 */
+      '[data-session-panel] [data-session-panel-row], [data-session-panel] [data-activity-row] { transition: background-color .14s ease; }',
+      '[data-session-panel-project] [class*="_name"] { color: var(--dsh-accent-text) !important; font-weight: 500; }',
+      '[data-session-panel-project] [class*="_parent"] { color: rgba(var(--dsh-accent-text-rgb), 0.55) !important; }',
+      '[data-session-panel] [data-activity-time] { color: rgba(var(--dsh-accent-text-rgb), 0.62) !important; }',
+      '[data-session-panel] [data-activity-action], [data-session-panel] [data-activity-actions] button { transition: color .16s ease, background-color .16s ease; }',
+      '[data-session-panel] [data-activity-row]:hover [data-activity-action="goto"], [data-session-panel] [data-activity-row]:hover [data-activity-action="expand"], [data-session-panel] [data-activity-row]:focus-within [data-activity-action="goto"], [data-session-panel] [data-activity-row]:focus-within [data-activity-action="expand"] { color: var(--dsh-accent-text) !important; }',
+      '[data-session-panel] [data-activity-row][data-activity-status="running"] [data-activity-status-slot] { color: var(--dsh-accent-text) !important; filter: drop-shadow(0 0 4px rgba(var(--dsh-accent-rgb), 0.55)); }',
+      '[data-session-panel] [data-activity-content]:not(:empty) { margin: 4px 4px 6px 8px; padding-left: 10px; border-left: 1px solid rgba(var(--dsh-accent-rgb), 0.38); }',
+      /* D. 拖拽排序：手柄平时藏、hover 栏目出现时主色描边底；拖起时实心感，落点指示线加主色光晕。 */
+      '[data-session-panel] [data-session-panel-grip] { color: rgba(var(--dsh-accent-text-rgb), 0.84) !important; border-radius: var(--dsw-radius-xs, 4px); transition: opacity .18s ease, color .16s ease, background-color .16s ease; }',
+      '[data-session-panel] [data-session-panel-grip]:hover { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-accent-rgb), 0.16) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.42); }',
+      '[data-session-panel] [data-session-panel-section][data-dragging] { opacity: 0.45 !important; }',
+      '[data-session-panel] [data-session-panel-section][data-dragging] [data-session-panel-grip] { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-accent-rgb), 0.22) !important; }',
+      '[data-session-panel] [data-session-panel-section][data-drop-target]::after { background-color: var(--dsh-accent-text) !important; box-shadow: 0 0 10px rgba(var(--dsh-accent-rgb), 0.85), 0 0 2px rgba(var(--dsh-accent-rgb), 0.90); }',
+      'body > div[class*="_dragPreview"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.92) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.65), 0 0 18px rgba(var(--dsh-accent-rgb), 0.22) !important; border-radius: var(--dsw-radius-sm) !important; }',
+      /* E. 悬停详情卡（宿主的 HoverCard 传 surface="theme"，是挂在 body 下的 portal，不在面板 DOM 内）：
+         同样的黑青磨砂 + 主色细描边 + 顶部柔光，标题亮、正文次亮、状态/事实最弱；毛玻璃开关关掉时同样退到 95% 近实底。 */
+      'div[class*="_card"][class*="_surfaceTheme"]:has(> [data-session-panel-details]) { color: var(--dsh-accent-text) !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.88) !important; background-image: radial-gradient(120% 90% at 100% 0%, rgba(var(--dsh-accent-rgb), 0.10), rgba(var(--dsh-accent-rgb), 0) 62%) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.58) !important; box-shadow: inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.20), 0 0 24px rgba(var(--dsh-accent-rgb), 0.16), 0 16px 40px rgba(0, 0, 0, 0.55) !important; -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15); }',
+      'html[data-dsh-glass-panel="off"] div[class*="_card"][class*="_surfaceTheme"]:has(> [data-session-panel-details]) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background-color: rgba(var(--dsh-bg-base-rgb), 0.95) !important; }',
+      '[data-session-panel-details] [class*="_title"] { color: var(--dsh-accent-text) !important; font-weight: 600 !important; letter-spacing: 0.01em; }',
+      '[data-session-panel-details] [class*="_line"] { color: rgba(var(--dsh-accent-text-rgb), 0.82) !important; }',
+      '[data-session-panel-details] [class*="_status"] { color: rgba(var(--dsh-accent-text-rgb), 0.68) !important; }',
+      '[data-session-panel-details] [class*="_facts"] { color: rgba(var(--dsh-accent-text-rgb), 0.80) !important; }',
+      '[data-session-panel-details] [class*="_factIcon"] { color: var(--dsh-accent-text) !important; opacity: 0.85; }',
+      'div[class*="_card"][class*="_surfaceTheme"]:has(> [data-session-panel-details])[role="button"]:focus-visible { outline: 1.5px solid var(--dsh-accent-text) !important; outline-offset: 2px !important; }',
+      /* F. 键盘焦点：文字型按钮自身不出内框，由所在整行/栏目头统一画 1.5px 主色焦点环 + 柔光；尾部图标键、折叠键各自带环。 */
+      '[data-session-panel] :is(button, a[href], [role="button"]):focus-visible:not([data-row-part="body"]):not([data-section-collapse]):not([data-activity-fold]) { outline: 1.5px solid var(--dsh-accent-text) !important; outline-offset: -2px !important; box-shadow: 0 0 0 1px rgba(var(--dsh-bg-base-rgb), 0.85), 0 0 12px rgba(var(--dsh-accent-rgb), 0.35) !important; }',
+      '[data-session-panel] button[data-section-collapse]:focus-visible, [data-session-panel] button[class*="_rowBody"]:focus-visible, [data-session-panel] button[data-row-part="body"]:focus-visible { outline: none !important; }',
+      '[data-session-panel] [class*="_head"]:has(button[data-section-collapse]:focus-visible), [data-session-panel] [data-activity-row]:has(> button[class*="_rowBody"]:focus-visible), [data-session-panel] [data-session-panel-row]:has(> button[data-row-part="body"]:focus-visible), [data-session-panel] [data-activity-row]:focus-visible { outline: 1.5px solid var(--dsh-accent-text) !important; outline-offset: -2px !important; box-shadow: 0 0 12px rgba(var(--dsh-accent-rgb), 0.30) !important; }',
+      '[data-session-panel] button[data-activity-fold]:focus-visible { outline: 1.5px solid var(--dsh-accent-text) !important; outline-offset: 1px !important; border-radius: 4px; box-shadow: none !important; }',
+      '[data-session-panel] [data-session-panel-row] [tabindex]:focus-visible { outline: 1.5px solid var(--dsh-accent-text) !important; outline-offset: 1px !important; border-radius: 2px; }',
+      /* G. 减少动态效果：面板进出场自绘动画归零（宿主本身在 prefers-reduced-motion 下已不进入 enter/exit；这里再兜底），新加过渡一并关掉。 */
+      '@media (prefers-reduced-motion: reduce) { [data-session-panel][data-session-panel-motion] { animation: none !important; } button[data-session-panel-toggle] { transition: none !important; } [data-session-panel] [data-session-panel-row], [data-session-panel] [data-activity-row], [data-session-panel] [data-activity-action], [data-session-panel] [data-activity-actions] button, [data-session-panel] [data-session-panel-grip] { transition: none !important; } }',
       /* 快捷键速查：整行覆盖层是实心青色按钮，行内文字、键帽、操作图标一起转黑 */
       'li:has(> button:enabled:hover) :where(*) { color: var(--dsh-accent-ink-soft) !important; }',
       /* 2.2：插件管理页的插件行。悬停时整行直接实心青底黑字（和通用按钮高亮一致），
@@ -2444,6 +2647,16 @@ const VV_OPTIONS = [
       /* 页面和右栏都抬一层：HUD 组件在 shell 浮层里，只有同级 stacking context 才能压过去 */
       '.olCj9W_page { position: relative; z-index: 2; }',
       '.olCj9W_detail { z-index: 3; }',
+      /* 第47棒（vv 新版适配第三步）：rc.3 把插件页与自动化任务页改成大面积透明布局，页面根没有自己的底板，
+         亮色 Live2D 和格阵直接从卡片/标题/开关后面穿出来。沿用主设置页的黑青磨砂语言，但铺满整个右侧页面：
+         页面根统一上 76% 深底 + 20px 模糊，顶部落一点主色渐变与 1px 内沿光，内容区/吸顶栏都吃这一层；
+         不碰卡片 DOM、不加伪元素，避免和页面滚动/吸顶/悬浮 HUD 抢层级。插件页以稳定的 data-plugin-scope 认，
+         自动化以既有 olCj9W_page 认（不是单个按钮/弹层）。 */
+      'section[class*="_page"]:has([data-plugin-scope]), .olCj9W_page { position: relative; z-index: 2; background-color: rgba(var(--dsh-bg-base-rgb), 0.76) !important; background-image: linear-gradient(180deg, rgba(var(--dsh-accent-rgb), 0.075) 0, rgba(var(--dsh-accent-rgb), 0.022) 150px, rgba(var(--dsh-accent-rgb), 0) 320px) !important; -webkit-backdrop-filter: blur(20px) saturate(1.15); backdrop-filter: blur(20px) saturate(1.15); box-shadow: inset 1px 0 0 rgba(var(--dsh-accent-rgb), 0.30), inset 0 1px 0 rgba(var(--dsh-accent-rgb), 0.16), inset 0 0 120px rgba(0, 0, 0, 0.28); }',
+      /* 插件页也是全高工作区：页面抬到 HUD 之上后，左栏悬浮组件还会露出一截（被页面边缘切掉），
+         音乐播放器也会压在「实验性插件」正文上。和自动化任务页的页面层口径一致：进入插件页时隐藏悬浮 HUD，
+         回到会话照常显示。只隐藏 .dsh-widget 本体，不动页面/侧栏。 */
+      'body:has([data-plugin-scope]) .dsh-widget { display: none !important; }',
       /* 整行选择按钮悬停时高亮只覆盖按钮盒，容器左右各 12px 留白会露出来；
          让 ruleRowMenu 向两侧外扩到容器边缘，按钮自然盖满整行。 */
       '.olCj9W_ruleRows { overflow: hidden; }',
@@ -2517,9 +2730,10 @@ const VV_OPTIONS = [
       /* View tabs: hover only tints the text, never the background. */
       '[data-conversation-tabs] button[role="tab"]:hover:not(:disabled) { background-color: transparent !important; color: var(--dsh-accent-text) !important; }',
       '[data-conversation-tabs] button[role="tab"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
-      /* Chat content rows (思考/ 编辑 …: soft framed frosted hover. */
-      '[data-slot="conversation.chat.flow"] :is(button, [role="button"]):hover:not(:disabled) { background-color: rgba(0, 0, 0, 0.45) !important; color: var(--dsh-accent-text) !important; box-shadow: inset 0 0 0 1px rgba(var(--dsh-accent-rgb), 0.70), 0 0 18px rgba(var(--dsh-accent-rgb), 0.30), inset 0 0 22px rgba(var(--dsh-accent-rgb), 0.10) !important; }',
-      '[data-slot="conversation.chat.flow"] :is(button, [role="button"]):hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
+      /* 第44棒（vv 2026-12-11 定）：**对话流不再有专用高亮**。
+         以前这里有一对「暗底磨砂 + 主色字」的悬停规则，和全局通用高亮（实心主色 + 墨色字）两套并存，
+         工具卡这类行两边都命中时就成了「亮底 + 亮字」。vv 的口径：全部走全局那一套，别再分家。
+         所以这对规则已删除；对话流里的按钮 / 行现在和别处一样是实心主色 + 黑字。 */
       /* Edited-files card: header + file rows hover solid theme with a fade. */
       '[data-slot="conversation.chat.flow"] [class*="HOHHba_header"]:hover:not(:disabled) { background-color: var(--dsh-accent-text) !important; color: var(--dsh-accent-ink-soft) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; transition: background-color .18s ease !important; }',
       '[data-slot="conversation.chat.flow"] [class*="HOHHba_header"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-ink-soft) !important; }',
@@ -2532,6 +2746,9 @@ const VV_OPTIONS = [
       '[class*="HOHHba_list"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.72) !important; border-top-color: rgba(var(--dsh-accent-text-rgb), 0.35) !important; }',
       '[class*="HOHHba_toggle"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.72) !important; }',
       '[class*="HOHHba_toggle"]:hover { background-color: rgba(var(--dsh-accent-text-rgb), 0.16) !important; color: var(--dsh-accent-text) !important; }',
+      /* 第44棒（vv 2026-12-11）：工具调用行（网页获取 / 运行命令…）**不单独立规则**了。
+         它们的行是 [role="button"]，本来就吃全局通用高亮（实心主色 + 墨字）；
+         之前「亮底亮字」的根因是对话流那套专用高亮把字压回主色，那套已经删掉（见 2520 行附近）。 */
       /* Delivered file cards: same tinted surface and solid-cyan hover as the
          changed-files card, so both boxes read as one family. */
       '[data-presented-file] { background: linear-gradient(rgba(var(--dsh-accent-rgb), 0.12), rgba(var(--dsh-accent-rgb), 0.12)), rgba(var(--dsh-bg-base-rgb), 0.45) !important; border: .5px solid var(--dsh-accent) !important; transition: background-color .18s ease, border-color .18s ease; }',
@@ -2605,6 +2822,11 @@ const VV_OPTIONS = [
       '[class*="previewBadge"] { color: var(--dsh-accent-text) !important; border-color: rgba(var(--dsh-accent-text-rgb), 0.45) !important; background: rgba(var(--dsh-accent-rgb), 0.12) !important; }',
       /* Modal dialogs (permission warnings): readable opacity. */
       '[class*="_dialog_"] { background-color: rgba(var(--dsh-bg-base-rgb), 0.78) !important; backdrop-filter: blur(18px) saturate(1.1); -webkit-backdrop-filter: blur(18px) saturate(1.1); }',
+      /* 第47棒（DSH 0.3.0-rc.3）：Modal 改成 `<hash>_dialog`（快捷键弹窗还带 `_dialog` 后缀、预设说明是 `_guideDialog`），
+         旧 [class*="_dialog_"] 末尾下划线匹配不到；宿主又拿被主题设成 14% 青的 --dsw-alias-bg-layer-2 当底色，
+         结果二级弹窗几乎全透，背后的设置文字直接叠在弹窗正文上。改用稳定的 role/aria-modal 语义认所有二级模态，
+         排除本身已有独立磨砂底板的主设置页；接近实底的黑青底，前景弹窗不再透出任何下层文字。 */
+      '[role="dialog"][aria-modal="true"]:not([data-shortcut-modal="settings"]) { background-color: rgba(var(--dsh-bg-base-rgb), 0.975) !important; backdrop-filter: blur(22px) saturate(1.12); -webkit-backdrop-filter: blur(22px) saturate(1.12); }',
       /* 2.2：宿主默认提示框是灰底白字，和主题不搭；统一成黑底青字 + 青色键帽。
          键帽那格单独给一档浅青底，和正文区分。 */
       '[role="tooltip"] { background-color: rgba(0, 0, 0, 0.80) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.45) !important; box-shadow: 0 0 18px rgba(var(--dsh-accent-rgb), 0.18) !important; }',
@@ -2638,14 +2860,14 @@ const VV_OPTIONS = [
       '.dsh-clock { position: relative; width: max-content; }',
       '.dsh-clock-plate { position: relative; overflow: hidden; border-width: 1px; border-color: rgba(var(--dsh-accent-rgb), 0.34); padding: 12px 20px 11px; box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); }',
       '.dsh-clock-plate::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 14px no-repeat; }',
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat; }',
       /* 开时间轴时，上沿那条边被中间的三角照亮（中间亮、两头渐隐） */
       '.dsh-clock[data-timeline] .dsh-clock-plate::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 4; pointer-events: none; background: linear-gradient(90deg, rgba(var(--dsh-accent-rgb), 0), rgba(var(--dsh-accent-rgb), .92) 50%, rgba(var(--dsh-accent-rgb), 0)); }',
       '.dsh-clock-ruler { position: relative; width: 100%; height: 18px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }',
@@ -2924,14 +3146,14 @@ const VV_OPTIONS = [
       /* 剪贴板组件：三个可拖动的小方块；2.9.1 起换成战术铭牌边框（细框 + 四角 L 形角标） */
       '.dsh-clip-slot { overflow: hidden; display: flex; flex-direction: column; gap: 5px; padding: 9px 10px 7px; box-sizing: border-box; background: rgba(var(--dsh-bg-base-rgb), 0.55) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.34); box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); pointer-events: auto; will-change: transform; }',
       '.dsh-clip-slot::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 14px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 14px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 14px no-repeat; }',
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(14px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(14px / var(--dsh-widget-zoom, 1)) no-repeat; }',
       '.dsh-widget.is-editing.dsh-clip-slot::before { content: none; }',
       '.dsh-clip-slot:hover { border-color: rgba(var(--dsh-accent-text-rgb), 0.78); box-shadow: 0 0 16px rgba(var(--dsh-accent-rgb), 0.18); }',
       /* 有内容时不再给“+”留位置，正文吃满剩余高度 */
@@ -2969,14 +3191,14 @@ const VV_OPTIONS = [
       /* 2.4.0：内置记事本 / 待办组件（取代 @local/notepad 悬浮窗） */
       '.dsh-np { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: rgba(0, 0, 0, 0.58); border: 1px solid rgba(var(--dsh-accent-rgb), 0.34); box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.10), inset 0 0 26px rgba(var(--dsh-accent-rgb), 0.05); color: var(--dsh-accent-text); font-family: "Consolas", "Cascadia Mono", "Microsoft YaHei", monospace; }',
       '.dsh-np::before { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; background: '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 15px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / 2px 15px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 15px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / 2px 15px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 15px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / 2px 15px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 15px 2px no-repeat, '
-        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / 2px 15px no-repeat; }',
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(15px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left top / calc(2px / var(--dsh-widget-zoom, 1)) calc(15px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(15px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right top / calc(2px / var(--dsh-widget-zoom, 1)) calc(15px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(15px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) left bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(15px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(15px / var(--dsh-widget-zoom, 1)) calc(2px / var(--dsh-widget-zoom, 1)) no-repeat, '
+        + 'linear-gradient(rgba(var(--dsh-accent-rgb), .92), rgba(var(--dsh-accent-rgb), .92)) right bottom / calc(2px / var(--dsh-widget-zoom, 1)) calc(15px / var(--dsh-widget-zoom, 1)) no-repeat; }',
       /* 最小化成一条时也保留四角；上下两对 L 在这个高度里会几乎接上，正好形成 [ ] 的观感 */
       '.dsh-np[data-minimized="1"] .dsh-np-head { height: 30px; flex: 0 0 30px; min-height: 0; }',
       '.dsh-np:hover { border-color: rgba(var(--dsh-accent-text-rgb), 0.78); }',
@@ -3129,6 +3351,14 @@ const VV_OPTIONS = [
       /* 故障那一拍：GIF 里大致每圈末尾都会抽一下，这里给 1~2 帧的横向错位 + 斜切 + 掉一点不透明度 */
       '.dsh-menu-glitch { transform-box: fill-box; transform-origin: center; animation: dsh-menu-glitch 1.6s linear infinite; }',
       '@keyframes dsh-menu-glitch { 0%, 82% { transform: none; opacity: 1; } 83.5% { transform: translate(-0.9px, 0.35px) skewX(-11deg); opacity: 0.7; } 85% { transform: translate(1px, -0.3px) skewX(9deg); opacity: 1; } 86.5% { transform: translate(-0.5px, 0) skewX(-3deg); opacity: 0.85; } 88%, 100% { transform: none; opacity: 1; } }',
+      /* 0.3.0-rc.3 的 StateDot ongoing 代班（第47棒）：宿主的圆形轨迹 + 弧形半环在去圆角后只剩方框和悬空弧片。
+         不动根节点的占位 / 颜色 / aria，只在里面挂同一套战地 2042 方块加载动画；原生子层只在挂上后隐藏。 */
+      'span[data-state="ongoing"]:has(> svg[data-dsh-exv-loader]) > span { display: none !important; }',
+      /* vv 反馈实机偏小：四臂图形本身只占 viewBox 的 60%，放大 1.4 倍后外廓 ≈11.8px，贴近原生的 12.25px 环径，
+         但仍收在根节点的 14px 占位内，不挤动旁边文字或行高。 */
+      'svg[data-dsh-exv-loader] { display: block; width: 100%; height: 100%; overflow: visible; transform: scale(1.4); transform-origin: center; }',
+      'svg[data-dsh-exv-loader] rect { rx: 0; ry: 0; }',
+      '@media (prefers-reduced-motion: reduce) { svg[data-dsh-exv-loader] .dsh-menu-glitch, svg[data-dsh-exv-loader] .dsh-menu-spin, svg[data-dsh-exv-loader] .dsh-menu-arm { animation: none !important; } }',
       /* 树的第 7 个根换成「增强包选择框上面那颗独立按钮」：图标收在按钮里，
          悬停或打开这一页时快速滑出；打开时整块主题色底 + 反色字（和树里常规选中一致）。
          3.0（第31棒 2026-12-02）：去掉边框，改成实心半透明主题色底；左侧一条不透明主题色竖线，
@@ -6657,18 +6887,41 @@ const VV_OPTIONS = [
       if (typeof prefs.boot === 'boolean') setBootEnabled(prefs.boot);
       if (typeof prefs.toolsAutoRetract === 'boolean') setToolsAutoRetract(prefs.toolsAutoRetract);
     };
-    const applyVisualPrefs = (visual) => {
+    /* 第48棒（vv 口径：换非「视觉+」预设保留当前特效设置，换「视觉+」预设替换到目标设置）：
+       特效类字段由视觉包自己维护，非视觉+预设快照里那份「增强包全关」（effects: [] 等）不能再把它们带走。
+       只保留特效类；palette / hue / sat / light / background* 仍按预设快照归位，本体预设的主色与底图才生效。
+       boot / bootRes 也算视觉包自己的显示偏好（视觉+判定里的特效类），一并保留。 */
+    const VISUAL_FX_KEYS = ['boot', 'bootRes', 'effects', 'chromaLevel', 'chromaMode', 'bgChroma', 'bgChromaHold'];
+    const withCurrentVisualFx = (pack, incoming) => {
+      const next = Object.assign({}, incoming);
+      if (!pack || pack.id !== 'dsh-exv-theme-visual' || typeof pack.get !== 'function') return next;
+      let current = null;
+      try { current = pack.get(); } catch (error) { current = null; }
+      if (!current || typeof current !== 'object') return next;
+      VISUAL_FX_KEYS.forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(current, key)) next[key] = themeClone(current[key]);
+      });
+      return next;
+    };
+    const applyVisualPrefs = (visual, preserveFx) => {
       if (!visual || typeof visual !== 'object') return;
       readVisualPacks().forEach((pack) => {
         if (!visual[pack.id] || typeof pack.set !== 'function') return;
-        try { pack.set(visual[pack.id]); } catch (error) { /* ignore */ }
+        try {
+          const incoming = visual[pack.id];
+          pack.set(preserveFx ? withCurrentVisualFx(pack, incoming) : incoming);
+        } catch (error) { /* ignore */ }
       });
     };
-    /* 出厂预设：让每个视觉包把自己恢复到默认配置（包可选提供 defaults()） */
-    const applyVisualDefaults = () => {
+    /* 出厂预设：让每个视觉包把自己恢复到默认配置（包可选提供 defaults()）。
+       preserveFx=true 时只归位颜色/背景/其它非特效项，当前特效设置（VISUAL_FX_KEYS）保留。 */
+    const applyVisualDefaults = (preserveFx) => {
       readVisualPacks().forEach((pack) => {
         if (typeof pack.set !== 'function' || typeof pack.defaults !== 'function') return;
-        try { pack.set(pack.defaults()); } catch (error) { /* ignore */ }
+        try {
+          const incoming = pack.defaults();
+          pack.set(preserveFx ? withCurrentVisualFx(pack, incoming) : incoming);
+        } catch (error) { /* ignore */ }
       });
     };
 
@@ -7656,14 +7909,18 @@ const VV_OPTIONS = [
         /* 2.7.1：只带后效（灯 / 色差强度 / 渲染档位）的预设不接管颜色，
            所以「强开无极调色」只看颜色类内容，否则会把本体色卡的颜色顶成调色现算色。 */
         const usesVisualColor = visualColorOf(visual);
+        /* 第48棒（vv 口径）：看预设快照本身有没有「视觉+」内容（颜色类或特效类）。
+           · 非视觉+预设（含出厂 Default、没有 visual 快照的老预设）：增强包只把颜色/背景归位，当前特效设置原样保留；
+           · 视觉+预设：按目标快照整套替换（灯、色差档位/模式、独立色差、渲染档位都跟着预设走）。 */
+        const keepCurrentVisualFx = !factory && !visualContentOf(visual);
         store.patch(themeClone(draftRef.current));
         if (prefs) applyFunctionalPrefs(prefs);
-        if (factory) applyVisualDefaults();
-        else if (visual) applyVisualPrefs(visual);
+        if (factory) applyVisualDefaults(true);
+        else if (visual) applyVisualPrefs(visual, keepCurrentVisualFx);
         else if (visualPack && pendingPresetRef.current) {
-          /* 只有「真的套了一个不带增强包内容的预设」才把增强包恢复默认；
-             日常改设置点应用绝不能动增强包的背景与调色。 */
-          try { applyVisualDefaults(); } catch (error) { /* ignore */ }
+          /* 只有「真的套了一个不带增强包内容的预设」才把增强包的颜色/背景恢复默认；
+             日常改设置点应用绝不能动增强包；特效设置始终不由非视觉+预设改动。 */
+          try { applyVisualDefaults(true); } catch (error) { /* ignore */ }
         }
         if (usesVisualColor) {
           /* 增强包预设有增强包颜色：无极调色一律打开，颜色由 palette 现算（本体色卡被 overrides 占住） */
@@ -8677,6 +8934,11 @@ const VV_OPTIONS = [
               onChange: (next) => setPerfGlass({ side: next }),
             })),
             h('div', { className: 'dsh-bg-hint' }, '左右两栏一起管：关掉后改成实底 + 细边，不再每帧重采样背景。'),
+            liveRow('会话面板', h(Switch, {
+              on: perfGlass.session,
+              onChange: (next) => setPerfGlass({ session: next }),
+            })),
+            h('div', { className: 'dsh-bg-hint' }, '单独管右上角会话面板的毛玻璃：默认开；关掉后改为 94% 近实底、去掉实时模糊，文字仍清晰，不影响输入栏与左右两栏。'),
             groupTitle('长对话'),
             liveRow('按需排版', h(Switch, {
               on: perfCvOn,
@@ -14955,7 +15217,10 @@ const VV_OPTIONS = [
               h('path', { d: 'M9.7 1.7V4.5H6.9', fill: 'none', stroke: 'currentColor', strokeWidth: '1.3' }))) : null,
           h('div', {
             className: 'dsh-widget-scale',
-            style: widgetScale === 1 ? undefined : { zoom: widgetScale },
+            /* 第44棒（vv 2026-12-11，第 3 项）：组件缩放走 zoom，会把角标 / 边框一起放大。
+               这里把缩放值同时挂成 CSS 变量，卡片的四角铭牌用 calc(14px / var(--dsh-widget-zoom))
+               反算回去 —— 组件变大变小，角标保持原尺寸（vv 的要求）。 */
+            style: widgetScale === 1 ? { '--dsh-widget-zoom': 1 } : { zoom: widgetScale, '--dsh-widget-zoom': widgetScale },
           },
             editing ? h('button', {
               type: 'button',
@@ -15315,14 +15580,85 @@ const VV_OPTIONS = [
               if (el.getAttribute('data-dsh-plate') !== '1') el.setAttribute('data-dsh-plate', '1');
             }
           };
+          /* 加载转圈代班（第47棒，DSH 0.3.0-rc.3）。宿主 OngoingLoader 的 DOM 是 root > track + rotor(clip>arc ×2)；
+             结构检查先于追加，避免误伤其他恰好带 data-state="ongoing" 的状态件。SVG 用全局菜单入口同款四臂方块：
+             十字 → 合拢 → 旋转 45° → 回正 + 故障拍，1.6s 一圈；颜色只吃 currentColor。React 若重新对账掉 svg，下一轮 sweep 补回。 */
+          const hydrateOngoingLoaders = () => {
+            let roots = [];
+            try { roots = document.querySelectorAll('span[data-state="ongoing"][aria-hidden="true"]'); } catch (error) { return; }
+            const NS = 'http://www.w3.org/2000/svg';
+            for (let i = 0; i < roots.length; i += 1) {
+              const root = roots[i];
+              if (root.querySelector(':scope > svg[data-dsh-exv-loader]')) continue;
+              if (root.children.length !== 2) continue;
+              const rotor = root.children[1];
+              if (!rotor || rotor.children.length !== 2) continue;
+              if (rotor.children[0].children.length !== 1 || rotor.children[1].children.length !== 1) continue;
+              try {
+                const svg = document.createElementNS(NS, 'svg');
+                svg.setAttribute('viewBox', '0 0 12 12');
+                svg.setAttribute('fill', 'none');
+                svg.setAttribute('aria-hidden', 'true');
+                svg.setAttribute('focusable', 'false');
+                svg.setAttribute('data-dsh-exv-loader', '');
+                const glitch = document.createElementNS(NS, 'g');
+                glitch.setAttribute('class', 'dsh-menu-glitch');
+                const spin = document.createElementNS(NS, 'g');
+                spin.setAttribute('class', 'dsh-menu-spin');
+                const arms = [
+                  ['4.8', '2.4', '0px', '1.2px'],
+                  ['7.2', '4.8', '-1.2px', '0px'],
+                  ['4.8', '7.2', '0px', '-1.2px'],
+                  ['2.4', '4.8', '1.2px', '0px'],
+                ];
+                for (let k = 0; k < arms.length; k += 1) {
+                  const rect = document.createElementNS(NS, 'rect');
+                  rect.setAttribute('x', arms[k][0]);
+                  rect.setAttribute('y', arms[k][1]);
+                  rect.setAttribute('width', '2.4');
+                  rect.setAttribute('height', '2.4');
+                  rect.setAttribute('fill', 'currentColor');
+                  rect.setAttribute('stroke', 'none');
+                  rect.setAttribute('class', 'dsh-menu-arm');
+                  rect.style.setProperty('--mx', arms[k][2]);
+                  rect.style.setProperty('--my', arms[k][3]);
+                  spin.appendChild(rect);
+                }
+                glitch.appendChild(spin);
+                svg.appendChild(glitch);
+                root.appendChild(svg);
+              } catch (error) { /* ignore */ }
+            }
+          };
           const startPlate = () => {
-            const sweepAll = () => { plateSweep(); markCards(); markExtraPlates(); markRightBar(); wireNewSession3D(); wireAccount3D(); markScrollToBottom(); };
+            const sweepAll = () => { hydrateOngoingLoaders(); plateSweep(); markCards(); markExtraPlates(); markRightBar(); wireNewSession3D(); wireAccount3D(); markScrollToBottom();
+              /* 第47棒第四步：标题栏的会话面板触发键原本是实心小方块，与旁边「更多操作／右侧边栏」的透明方形四角铭牌不是一套。统一挂同一铭牌。 */
+              document.querySelectorAll('button[data-session-panel-toggle]').forEach((el) => { if (el.getAttribute('data-dsh-plate') !== '1') el.setAttribute('data-dsh-plate', '1'); });
+            };
             sweepAll();
             window.setTimeout(sweepAll, 1200);
             window.setTimeout(sweepAll, 4000);
             if (!window.MutationObserver || !document.body) return;
             let plateTimer = 0;
-            const obs = new MutationObserver(() => {
+            const obs = new MutationObserver((records) => {
+              /* 转圈只跟着相关节点走：新增 ongoing 根 / 原生子层，或我们的代班 svg 被 React 对账掉时才补，
+                 不为每一条流式文本变更重扫全页。 */
+              let loaderTouched = false;
+              for (let ri = 0; ri < records.length && !loaderTouched; ri += 1) {
+                const rec = records[ri];
+                if (rec.type !== 'childList') continue;
+                for (let li = 0; li < 2 && !loaderTouched; li += 1) {
+                  const list = li === 0 ? rec.addedNodes : rec.removedNodes;
+                  for (let ni = 0; ni < list.length; ni += 1) {
+                    const n = list[ni];
+                    if (n.nodeType !== 1) continue;
+                    if (n.matches && (n.matches('span[data-state="ongoing"][aria-hidden="true"]') || n.matches('svg[data-dsh-exv-loader]'))) { loaderTouched = true; break; }
+                    if (n.querySelector && n.querySelector('span[data-state="ongoing"][aria-hidden="true"], svg[data-dsh-exv-loader]')) { loaderTouched = true; break; }
+                    if (rec.target && rec.target.matches && rec.target.matches('span[data-state="ongoing"][aria-hidden="true"]')) { loaderTouched = true; break; }
+                  }
+                }
+              }
+              if (loaderTouched) hydrateOngoingLoaders();
               if (plateTimer) return;
               plateTimer = window.setTimeout(() => { plateTimer = 0; sweepAll(); }, 400);
             });

@@ -443,8 +443,33 @@ const THEME_DEFAULTS = {
         if (saved) current = themeNormalize(JSON.parse(saved));
       } catch (error) { /* 配置损坏时回落默认 */ }
       let saveTimer = 0;
+      let saveDirty = false;
       const listeners = new Set();
       const snapshot = () => themeClone(current);
+      /* 第48棒（「更换预设后重启有概率掉特效」排查）：patch 原来是 120ms 防抖后才写 localStorage，
+         若使用者点完应用/保存就立刻重启，定时器来不及跑，最后一次配置（含特效开关）就丢了。
+         现在保留 120ms 防抖，但记 saveDirty；pagehide / beforeunload / 页面隐藏时同步 flush 落盘，
+         存储对象也暴露 flush() 供显式调用。两份内嵌 store（cyan / parallax）同步改。 */
+      const persist = () => {
+        try {
+          window.clearTimeout(saveTimer);
+          saveTimer = 0;
+          if (!saveDirty) return;
+          window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current));
+          saveDirty = false;
+        } catch (error) { /* ignore */ }
+      };
+      try {
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('pagehide', persist);
+          window.addEventListener('beforeunload', persist);
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', () => {
+            try { if (document.visibilityState === 'hidden') persist(); } catch (error) { /* ignore */ }
+          });
+        }
+      } catch (error) { /* ignore */ }
       const emit = () => {
         const next = snapshot();
         listeners.forEach((listener) => {
@@ -456,21 +481,22 @@ const THEME_DEFAULTS = {
         version: THEME_VERSION,
         defaults: themeClone(THEME_DEFAULTS),
         get: snapshot,
+        flush: persist,
         patch(partial) {
           const source = partial && typeof partial === 'object' ? partial : {};
           current = themeNormalize(themeMerge(current, source));
           try {
             window.clearTimeout(saveTimer);
-            saveTimer = window.setTimeout(() => {
-              try { window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
-            }, 120);
-          } catch (error) { /* ignore */ }
+            saveDirty = true;
+            saveTimer = window.setTimeout(persist, 120);
+          } catch (error) { saveDirty = true; }
           emit();
           return snapshot();
         },
         reset() {
           current = themeNormalize(null);
-          try { window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
+          saveDirty = false;
+          try { window.clearTimeout(saveTimer); saveTimer = 0; window.localStorage.setItem(THEME_CONFIG_KEY, JSON.stringify(current)); } catch (error) { /* ignore */ }
           emit();
           return snapshot();
         },
@@ -2294,6 +2320,32 @@ const THEME_DEFAULTS = {
         if (base.indexOf('repeat') >= 0) return 'RP';
         return base.replace(/\.motion3\.json$/, '').slice(0, 3).toUpperCase();
       };
+      /* 第45棒：动作开始事件 —— 功能增强包的 CV 语音靠它跟动作。
+         detail = { modelId, motion, kind, group, index, duration, trigger }
+         trigger: action（超级菜单「动作」母格 / 外部 play()）| glance（偷瞄时的待机变体）| entrance（入场 login）
+         只广播「确实开播了」的动作；被动作队列拒掉的、加载失败的都不广播。 */
+      const notifyMotion = (spec, trigger) => {
+        if (!spec) return;
+        try {
+          const probe = window.__DSH_EXV_LIVE2D_MOTION_PROBE__ || (window.__DSH_EXV_LIVE2D_MOTION_PROBE__ = { dispatched: 0, last: null });
+          probe.dispatched += 1;
+          probe.last = { modelId: live2d.currentId || live2d.targetId, motion: spec.name, trigger, at: Date.now() };
+        } catch (error) { /* 探针失败无所谓 */ }
+        try {
+          window.dispatchEvent(new CustomEvent('dsh-exv-live2d-motion', {
+            detail: {
+              modelId: live2d.currentId || live2d.targetId,
+              motion: spec.name,
+              kind: spec.kind || '',
+              group: spec.group,
+              index: spec.index,
+              duration: spec.duration,
+              trigger,
+            },
+          }));
+        } catch (error) { /* 事件只是广播，失败不影响动作本身 */ }
+      };
+
       /* 给本体（cyan-theme）用的动作口：
          list()  = 当前模型的待机变体（调试条用；超级菜单不用它）
          all()   = 当前模型的全部动作（超级菜单「动作」母格用，kind 交给本体过滤待机变体）
@@ -2771,7 +2823,11 @@ const THEME_DEFAULTS = {
             window.clearTimeout(live2d.idleTimer);
             live2d.entrancePending = true;
             const started = manager.startMotion(build.entrance.group, build.entrance.index, 2);
-            Promise.resolve(started).then(() => {
+            Promise.resolve(started).then((ok) => {
+              if (ok === true) {
+                const entranceSpec = (build.library || []).find((item) => item.kind === 'entrance');
+                if (entranceSpec) notifyMotion(entranceSpec, 'entrance');
+              }
               const entranceMotion = manager.motionGroups
                 && manager.motionGroups[build.entrance.group]
                 && manager.motionGroups[build.entrance.group][build.entrance.index];
@@ -2796,7 +2852,7 @@ const THEME_DEFAULTS = {
            只是淡入保留默认值，和待机之间的过渡柔和一点。
            优先级必须是 FORCE(3)：待机是用 NORMAL(2) 循环播的，同优先级的请求会被
            Cubism4MotionState.reserve() 直接拒掉（这就是第一版点了没反应的原因）。 */
-        const playSpec = (spec) => new Promise((resolve) => {
+        const playSpec = (spec, trigger) => new Promise((resolve) => {
           if (live2d.model !== model || live2d.entrancePending) {
             resolve({ ok: false, reason: '还没就绪（入场中）' });
             return;
@@ -2823,6 +2879,7 @@ const THEME_DEFAULTS = {
             }
             Promise.resolve(started).then((ok) => {
               if (ok === true) {
+                notifyMotion(spec, trigger || 'action');
                 resolve({ ok: true, reason: '' });
                 return;
               }
@@ -2849,13 +2906,13 @@ const THEME_DEFAULTS = {
         entry.playVariant = (name) => {
           const spec = variants.find((item) => item.name === name);
           if (!spec) return Promise.resolve({ ok: false, reason: '这个模型没有这条动作' });
-          return playSpec(spec);
+          return playSpec(spec, 'glance');
         };
         /* 2.9.0：超级菜单「动作」母格——播当前模型的任意一条动作（原始动画名） */
         entry.playMotion = (name) => {
           const spec = allMotions.find((item) => item.name === name);
           if (!spec) return Promise.resolve({ ok: false, reason: '这个模型没有这条动作' });
-          return playSpec(spec);
+          return playSpec(spec, 'action');
         };
         model.__dshIdleVariants = variants;
         model.__dshPlayVariant = entry.playVariant;
