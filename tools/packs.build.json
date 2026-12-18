@@ -1,6 +1,6 @@
 {
   "product": "DSH EXV Theme",
-  "testedDshVersions": ["0.2.2"],
+  "testedDshVersions": ["0.2.2", "0.3.0-rc.4"],
   "packs": [
     {
       "id": "cyan-theme",

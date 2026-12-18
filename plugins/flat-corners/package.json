@@ -1,6 +1,6 @@
 {
   "name": "dsh-exv-flat-corners",
-  "version": "3.0.0-beta",
+  "version": "3.0.0-beta-rc.1",
   "type": "module",
   "description": "Removes every corner radius from the DSH Web interface.",
   "license": "MIT",
@@ -27,7 +27,7 @@
     "square-corners"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0"
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
   },
   "repository": {
     "type": "git",

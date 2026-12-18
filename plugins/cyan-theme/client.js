@@ -1520,6 +1520,112 @@ resize();
       return { skip, finish, render };
     }
 
+    /* 第49棒（vv）：开场音效生命周期接口（基座与视觉包共用；先安装的一方生效，后到的一方复用）。
+       window.__DSH_EXV_BOOT_AUDIO__（version=1）：
+         · current()：当前开场会话 { id, owner, startedAt, active } 或 null；
+         · onStart(fn) / onStop(fn)：订阅开始 / 收场；若订阅时已在播，onStart 会立即收到当前会话；
+         · bind(factory)：绑定音效提供者。开场一开始（或晚注册时立刻）调用 factory(session)；
+           它返回 { stop(reason) }、一个 stop(reason) 函数，或解析成二者的 Promise。
+           播完 finish / 点击或按键 skip / 页面隐藏 hidden / 安全超时 timeout / 渲染异常 error，
+           全部在收场第一时刻自动调用 stop(reason)，无须音效侧猜时机；解绑时以 unbind 停止。
+         · 音效回调抛错只影响那一条绑定，不影响开场与其它绑定；onStart/onStop 的异常同样隔离。
+       __begin / __end 是给开场层内部用的，消费者只用 current / onStart / onStop / bind。 */
+    const installBootAudioBridge = () => {
+      const KEY = '__DSH_EXV_BOOT_AUDIO__';
+      try {
+        const existing = window[KEY];
+        if (existing && existing.version === 1 && typeof existing.__begin === 'function') return existing;
+      } catch (error) { /* ignore */ }
+      let seq = 0;
+      let active = null;
+      const startFns = [];
+      const stopFns = [];
+      const bound = [];
+      const snapshot = (rec) => (rec ? { id: rec.id, owner: rec.owner, startedAt: rec.startedAt, active: rec.active } : null);
+      const safeCall = (fn, arg) => { try { return fn(arg); } catch (error) { return undefined; } };
+      const stopHandle = (handle, reason) => {
+        if (handle === null || handle === undefined) return;
+        if (typeof handle === 'function') { safeCall(handle, reason); return; }
+        if (typeof handle.stop === 'function') { safeCall(handle.stop, reason); }
+      };
+      const finishRecord = (rec, sessionId, reason) => {
+        if (!rec || rec.sessionId !== sessionId) return;
+        rec.sessionId = '';
+        const handle = rec.handle;
+        rec.handle = null;
+        if (handle && typeof handle.then === 'function') {
+          /* 工厂异步建音频（解码 / 加载）时也保证收场必停：等它解析出来立刻 stop。 */
+          handle.then((resolved) => stopHandle(resolved, reason), () => {});
+        } else {
+          stopHandle(handle, reason);
+        }
+      };
+      const bridge = {
+        version: 1,
+        current: () => snapshot(active),
+        onStart(fn) {
+          if (typeof fn !== 'function') return () => {};
+          startFns.push(fn);
+          if (active) safeCall(fn, Object.assign({}, snapshot(active)));
+          return () => { const i = startFns.indexOf(fn); if (i >= 0) startFns.splice(i, 1); };
+        },
+        onStop(fn) {
+          if (typeof fn !== 'function') return () => {};
+          stopFns.push(fn);
+          return () => { const i = stopFns.indexOf(fn); if (i >= 0) stopFns.splice(i, 1); };
+        },
+        bind(factory) {
+          if (typeof factory !== 'function') return () => {};
+          const rec = { factory, handle: null, sessionId: '' };
+          bound.push(rec);
+          if (active) {
+            rec.sessionId = active.id;
+            try { rec.handle = factory(Object.assign({}, snapshot(active))); } catch (error) { rec.handle = null; }
+          }
+          let removed = false;
+          return () => {
+            if (removed) return;
+            removed = true;
+            const i = bound.indexOf(rec);
+            if (i >= 0) bound.splice(i, 1);
+            if (rec.sessionId) finishRecord(rec, rec.sessionId, 'unbind');
+          };
+        },
+        __begin(owner) {
+          if (active) bridge.__end(active.id, 'superseded');
+          seq += 1;
+          const rec = { id: 'boot-audio-' + Date.now().toString(36) + '-' + seq, owner: String(owner || 'boot'), startedAt: Date.now(), active: true };
+          active = rec;
+          const info = Object.assign({}, snapshot(rec));
+          startFns.slice().forEach((fn) => safeCall(fn, Object.assign({}, info)));
+          bound.slice().forEach((item) => {
+            if (item.sessionId) return;
+            item.sessionId = rec.id;
+            let handle = null;
+            try { handle = item.factory(Object.assign({}, info)); } catch (error) { handle = null; }
+            item.handle = handle;
+          });
+          return rec.id;
+        },
+        __end(id, reason) {
+          if (!active || (id && active.id !== id)) return;
+          const rec = active;
+          rec.active = false;
+          active = null;
+          const why = reason || 'finish';
+          const now = Date.now();
+          bound.slice().forEach((item) => finishRecord(item, rec.id, why));
+          const info = Object.assign({}, snapshot(rec), { active: false, stoppedAt: now, elapsedMs: Math.max(0, now - rec.startedAt), reason: why });
+          stopFns.slice().forEach((fn) => safeCall(fn, Object.assign({}, info)));
+        },
+      };
+      try {
+        Object.defineProperty(window, KEY, { value: bridge, configurable: true, writable: false, enumerable: false });
+      } catch (error) {
+        try { window[KEY] = bridge; } catch (error2) { /* ignore */ }
+      }
+      return bridge;
+    };
     const BOOT_OVERLAY_Z = 2147483000;
     const createBootOverlay = (options) => {
       const opts = options && typeof options === 'object' ? options : {};
@@ -1539,14 +1645,18 @@ resize();
       (document.body || document.documentElement).appendChild(host);
       /* 增强包（dsh-exv-theme-plus）用来判断基座是否已经在播 */
       window.__DSH_EXV_BOOT_ACTIVE__ = true;
+      /* 第49棒：开场音效与画面同生共死——宿主开场层刚挂上就算开始，收场第一步统一停音效。 */
+      const bootAudio = installBootAudioBridge();
+      const bootAudioId = bootAudio ? bootAudio.__begin('base') : '';
 
       let closed = false;
       const teardown = [];
       let handle = null;
-      const close = () => {
+      const close = (reason) => {
         if (closed) return;
         closed = true;
         window.__DSH_EXV_BOOT_ACTIVE__ = false;
+        if (bootAudioId) bootAudio.__end(bootAudioId, typeof reason === 'string' && reason ? reason : 'finish');
         teardown.forEach((fn) => { try { fn(); } catch (error) { /* ignore */ } });
         teardown.length = 0;
         try { if (handle) handle.finish(); } catch (error) { /* ignore */ }
@@ -1566,8 +1676,10 @@ resize();
       /* 单击 / 触摸跳过；带修饰键的按键（Ctrl+R、F12…）放行，别把人困在动画里 */
       const skipOnce = (event) => {
         if (event) { event.preventDefault(); event.stopPropagation(); }
+        /* 先走统一收场（音效立刻以 skip 停、遮罩开始淡出），再让绘制句柄收尾；
+           以前先 handle.skip() 会同步触发 onEnd，把收场原因过早定成 finish。 */
+        close('skip');
         try { if (handle) handle.skip(); } catch (error) { /* ignore */ }
-        close();
       };
       const onKeydown = (event) => {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1578,10 +1690,10 @@ resize();
       teardown.push(() => window.removeEventListener('pointerdown', skipOnce, true));
       teardown.push(() => window.removeEventListener('keydown', onKeydown, true));
       /* 窗口看不到时 rAF 会停：直接收场，别留一块黑屏压着界面 */
-      const onVisibility = () => { if (document.hidden) close(); };
+      const onVisibility = () => { if (document.hidden) close('hidden'); };
       document.addEventListener('visibilitychange', onVisibility);
       teardown.push(() => document.removeEventListener('visibilitychange', onVisibility));
-      const safety = window.setTimeout(() => close(), 16000);
+      const safety = window.setTimeout(() => close('timeout'), 16000);
       teardown.push(() => window.clearTimeout(safety));
 
       try {
@@ -1590,10 +1702,10 @@ resize();
           freeze: opts.freeze === undefined ? null : opts.freeze,
           guides: Boolean(opts.guides),
           exposeRender: Boolean(opts.exposeRender),
-          onEnd: close,
+          onEnd: () => close('finish'),
         });
       } catch (error) {
-        close();
+        close('error');
       }
 
       return { close, handle };
@@ -2973,9 +3085,10 @@ const VV_OPTIONS = [
       '.dsh-widget-mode-row { padding: 5px 8px; font-size: 11px; letter-spacing: 0.08em; color: rgba(var(--dsh-accent-text-rgb), 0.72); cursor: pointer; user-select: none; }',
       '.dsh-widget-mode-row:hover { background: rgba(var(--dsh-accent-rgb), 0.12); color: var(--dsh-accent-text); }',
       '.dsh-widget-mode-row[data-active] { background: rgba(var(--dsh-accent-rgb), 0.10); color: var(--dsh-accent-text); box-shadow: inset 2px 0 0 var(--dsh-accent); }',
-      /* Chat "back to bottom" button: frosted HUD square instead of the floating pill. */
-      'button[class*="_toBottom"][class*="_toBottom"] { box-sizing: border-box; background: rgba(0, 0, 0, 0.58) !important; border: 1px solid rgba(var(--dsh-accent-rgb), 0.55) !important; color: var(--dsh-accent-text) !important; box-shadow: 0 0 16px rgba(var(--dsh-accent-rgb), 0.18) !important; }',
-      'button[class*="_toBottom"][class*="_toBottom"]:hover:not(:disabled) { background: rgba(var(--dsh-accent-rgb), 0.16) !important; border-color: var(--dsh-accent-text) !important; color: var(--dsh-accent-text) !important; box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.30) !important; }',
+      /* Chat "back to bottom" button: frosted HUD square instead of the floating pill.
+         第49棒（vv）：常态去掉外框，轮廓只由铭牌四角 L 负责；底与柔光保留。 */
+      'button[class*="_toBottom"][class*="_toBottom"] { box-sizing: border-box; background: rgba(0, 0, 0, 0.58) !important; border: 0 !important; color: var(--dsh-accent-text) !important; box-shadow: 0 0 16px rgba(var(--dsh-accent-rgb), 0.18) !important; }',
+      'button[class*="_toBottom"][class*="_toBottom"]:hover:not(:disabled) { background: rgba(var(--dsh-accent-rgb), 0.16) !important; border: 0 !important; color: var(--dsh-accent-text) !important; box-shadow: 0 0 20px rgba(var(--dsh-accent-rgb), 0.30) !important; }',
       'button[class*="_toBottom"][class*="_toBottom"]:hover:not(:disabled) :where(*) { color: var(--dsh-accent-text) !important; }',
       /* Right-edge tool stack: component edit + background editor, expanding leftwards. */
       'body[data-dsh-desktop] { user-select: none !important; cursor: grab; }',
@@ -3061,10 +3174,13 @@ const VV_OPTIONS = [
       '.dsh-bg-overlay { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; background: transparent; }',
       '.dsh-bg-panel { position: fixed; pointer-events: auto; box-sizing: border-box; display: flex; flex-direction: column; width: min(1160px, calc(100vw - 80px)); height: min(760px, calc(100vh - 80px)); padding: 18px 20px 16px; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(var(--dsh-accent-rgb), 0.55); box-shadow: 0 0 32px rgba(var(--dsh-accent-rgb), 0.18); backdrop-filter: blur(20px) saturate(1.15); -webkit-backdrop-filter: blur(20px) saturate(1.15); color: var(--dsh-accent-text); }',
       '.dsh-bg-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid rgba(var(--dsh-accent-rgb), 0.28); }',
-      '.dsh-bg-head-actions { display: flex; align-items: center; gap: 6px; }',
+      '.dsh-bg-head-actions { display: flex; align-items: center; gap: 10px; }',
       '.dsh-bg-title { font-size: 14px; letter-spacing: 0.24em; }',
-      '.dsh-bg-drag { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid rgba(var(--dsh-accent-rgb), 0.45); color: var(--dsh-accent-text) !important; cursor: move; }',
-      '.dsh-bg-close { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid rgba(var(--dsh-accent-rgb), 0.45); color: var(--dsh-accent-text) !important; font-size: 15px; line-height: 1; cursor: pointer; }',
+      /* 第49棒（vv）：关闭 / 移动改成带文字的宽按钮；常态透明无边框，只留铭牌四角 L，
+         悬停 / 键盘聚焦沿用 [data-dsh-plate="1"] 的同一套：角标外扩 3px + 实心填充。 */
+      '.dsh-bg-drag, .dsh-bg-close { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 13px 0 11px; background: transparent; border: 0; border-radius: 0; color: var(--dsh-accent-text) !important; font: inherit; font-size: 12px; line-height: 1; letter-spacing: 0.10em; white-space: nowrap; user-select: none; cursor: pointer; }',
+      '.dsh-bg-drag { cursor: move; }',
+      '.dsh-bg-action-label { display: block; }',
       /* 2.5.1：右下角拖动改变窗口大小（大小会记住，切换设置页不再忽大忽小） */
       '.dsh-bg-resize { position: absolute; right: 0; bottom: 0; z-index: 2; display: flex; align-items: flex-end; justify-content: flex-end; width: 16px; height: 16px; padding: 2px; box-sizing: border-box; color: rgba(var(--dsh-accent-text-rgb), 0.55); cursor: nwse-resize; }',
       '.dsh-bg-resize:hover { color: var(--dsh-accent-text); background: rgba(var(--dsh-accent-rgb), 0.12); }',
@@ -3570,8 +3686,7 @@ const VV_OPTIONS = [
       '.dsh-bg-confirm-title { font-size: 13px; letter-spacing: 0.06em; color: var(--dsh-accent-text); }',
       '.dsh-bg-confirm-text { margin-top: 10px; font-size: 12px; line-height: 1.6; color: rgba(255, 255, 255, 0.72); }',
       '.dsh-bg-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }',
-      '.dsh-bg-drag, .dsh-bg-close { padding: 0; }',
-      '.dsh-bg-drag svg, .dsh-bg-close svg { display: block; }',
+      '.dsh-bg-drag svg, .dsh-bg-close svg { display: block; flex: none; }',
       /* 2.4.0：配置预设 —— 可收起的筛选树 + 带缩略图的预设卡片 */
       '.dsh-preset-filter-head { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }',
       '.dsh-preset-filter-head:hover .dsh-bg-group-title { color: var(--dsh-accent-text) !important; }',
@@ -9074,7 +9189,7 @@ const VV_OPTIONS = [
           h('div', { className: 'dsh-bg-head' },
             h('div', { className: 'dsh-bg-title' }, '背景编辑'),
             h('div', { className: 'dsh-bg-head-actions' },
-              h('button', { type: 'button', className: 'dsh-bg-drag', title: '拖动窗口', onPointerDown: onDragStart },
+              h('button', { type: 'button', className: 'dsh-bg-drag', title: '拖动窗口', 'data-dsh-plate': '1', onPointerDown: onDragStart },
                 h('svg', {
                   viewBox: '0 0 16 16',
                   width: '18',
@@ -9086,8 +9201,9 @@ const VV_OPTIONS = [
                   strokeLinejoin: 'miter',
                   'aria-hidden': 'true',
                 },
-                  h('path', { d: 'M10.26 4.06 8 1.8 5.74 4.06 M11.94 5.74 14.2 8 11.94 10.26 M10.26 11.94 8 14.2 5.74 11.94 M4.06 10.26 1.8 8 4.06 5.74' }))),
-              h('button', { type: 'button', className: 'dsh-bg-close', title: '关闭', onClick: requestClose },
+                  h('path', { d: 'M10.26 4.06 8 1.8 5.74 4.06 M11.94 5.74 14.2 8 11.94 10.26 M10.26 11.94 8 14.2 5.74 11.94 M4.06 10.26 1.8 8 4.06 5.74' })),
+                h('span', { className: 'dsh-bg-action-label' }, '移动')),
+              h('button', { type: 'button', className: 'dsh-bg-close', title: '关闭', 'data-dsh-plate': '1', onClick: requestClose },
                 h('svg', {
                   viewBox: '0 0 16 16',
                   width: '18',
@@ -9098,7 +9214,8 @@ const VV_OPTIONS = [
                   strokeLinecap: 'butt',
                   'aria-hidden': 'true',
                 },
-                  h('path', { d: 'M3.6 3.6 12.4 12.4 M12.4 3.6 3.6 12.4' }))),
+                  h('path', { d: 'M3.6 3.6 12.4 12.4 M12.4 3.6 3.6 12.4' })),
+                h('span', { className: 'dsh-bg-action-label' }, '关闭')),
             ),
           ),
           h('div', { className: 'dsh-bg-body' },

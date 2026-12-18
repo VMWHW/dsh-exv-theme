@@ -2285,6 +2285,9 @@ const THEME_DEFAULTS = {
         manager: null,
         startIdle: null,
         entrancePending: false,
+        /* 第49棒：登录入场被开场动画挡住时的等待定时器 / 开始等待的时刻（见 playEntrance） */
+        entranceWait: 0,
+        entranceQueuedAt: 0,
         idleStarting: false,
         idleTimer: 0,
         head: { active: false, startX: 0, startY: 0, x: 0, y: 0, tx: 0, ty: 0 },
@@ -2743,7 +2746,9 @@ const THEME_DEFAULTS = {
             live2d.variantName = '';
             live2d.variantUntil = 0;
           }
-          if (live2d.model !== model || live2d.idleStarting) return;
+          /* 第49棒：开场遮罩还在时入场动作处于排队态（entrancePending=true），
+             不能让 syncPageActivity 的 1.5s 自愈或 motionFinish 提前把待机拉起来。 */
+          if (live2d.model !== model || live2d.idleStarting || live2d.entrancePending) return;
           window.clearTimeout(live2d.idleTimer);
           const prepareIdleMotion = (motion) => {
             if (!motion) return;
@@ -2814,36 +2819,100 @@ const THEME_DEFAULTS = {
           }, 0);
         });
         entry.startIdle = startIdle;
+        /* 第49棒（vv）：开场动画 × 登录语音/入场动作。
+           以前模型一激活就播 login：视觉包或基座的开场遮罩还盖在上面时，动作与入场语音已经偷偷跑完。
+           现在 entrance 先排队（entrancePending=true，playSpec 照旧拒绝手动动作、startIdle 不抢跑），
+           等真正的开场层收场（播完 / 点击或按键跳过 / 安全关闭）再开播：
+             · 只看实际遮罩状态（__DSH_EXV_BOOT_ACTIVE__ 或 [data-dsh-exv-boot]），不改视觉包生成器；
+             · 刚挂载时开场可能还差一帧才开播：文档未加载完继续等，加载完给 260ms 通告窗（boot 还没 PLAYED 时）；
+             · 隐藏时等回前台再开；最长 18s 兜底（开场自身安全超时是 16s），不会永久卡在排队；
+             · 换模型 / 关动态 / 关入场开关 / 卸载都会撤掉等待，旧的等待回调凭 model 身份自行作废。
+           跳过的 pointerdown/keydown 在 window 捕获阶段已被 boot 的 skipOnce 拦下，
+           随后遮罩移除；入场事件派发后由 theme-function 的 CV 引擎在首次手势里补播被自动播放策略拦下的语音。 */
+        const cancelEntranceWait = () => {
+          if (live2d.entranceWait) {
+            window.clearTimeout(live2d.entranceWait);
+            live2d.entranceWait = 0;
+          }
+          live2d.entranceQueuedAt = 0;
+        };
+        const markEntranceGate = (state) => {
+          try {
+            const probe = window.__DSH_EXV_LIVE2D_MOTION_PROBE__
+              || (window.__DSH_EXV_LIVE2D_MOTION_PROBE__ = { dispatched: 0, last: null });
+            probe.entranceGate = {
+              state,
+              at: Date.now(),
+              bootActive: Boolean(window.__DSH_EXV_BOOT_ACTIVE__),
+              bootNode: Boolean(document.querySelector('[data-dsh-exv-boot]')),
+              bootPlayed: Boolean(window.__DSH_EXV_BOOT_PLAYED__),
+            };
+          } catch (error) { /* 探针失败不影响动作 */ }
+        };
+        const entranceStillOn = () => !(config && config.vv && config.vv.entrance === false);
+        const entranceCovered = () => Boolean(window.__DSH_EXV_BOOT_ACTIVE__)
+          || Boolean(document.querySelector('[data-dsh-exv-boot]'));
+        const maybeStartEntrance = () => {
+          live2d.entranceWait = 0;
+          if (live2d.model !== model) return;
+          if (!entranceStillOn()) {
+            live2d.entrancePending = false;
+            live2d.entranceQueuedAt = 0;
+            markEntranceGate('cancelled');
+            startIdle();
+            return;
+          }
+          const now = performance.now();
+          const waited = now - (live2d.entranceQueuedAt || now);
+          const bootPending = document.readyState === 'loading';
+          const bootAnnouncing = !bootPending && !window.__DSH_EXV_BOOT_PLAYED__ && waited < 260;
+          const timedOut = waited >= 18000;
+          if (!timedOut && (bootPending || bootAnnouncing || entranceCovered() || document.hidden)) {
+            live2d.entranceWait = window.setTimeout(maybeStartEntrance, 40);
+            markEntranceGate('waiting');
+            return;
+          }
+          live2d.entranceQueuedAt = 0;
+          markEntranceGate(timedOut ? 'timeout' : 'started');
+          window.clearTimeout(live2d.idleTimer);
+          live2d.idleTimer = 0;
+          const started = manager.startMotion(build.entrance.group, build.entrance.index, 2);
+          Promise.resolve(started).then((ok) => {
+            if (live2d.model !== model) return;
+            if (ok === true) {
+              const entranceSpec = (build.library || []).find((item) => item.kind === 'entrance');
+              if (entranceSpec) notifyMotion(entranceSpec, 'entrance');
+            }
+            const entranceMotion = manager.motionGroups
+              && manager.motionGroups[build.entrance.group]
+              && manager.motionGroups[build.entrance.group][build.entrance.index];
+            if (entranceMotion && entranceMotion.setFadeOutTime) entranceMotion.setFadeOutTime(0);
+          }).finally(() => {
+            if (live2d.model === model) live2d.entrancePending = false;
+          });
+          const entranceSeconds = Math.max(1, Number(build.entranceDuration) || 3);
+          live2d.idleTimer = window.setTimeout(() => {
+            if (live2d.model !== model) return;
+            if (manager.isFinished && manager.isFinished()) {
+              live2d.entrancePending = false;
+              startIdle();
+            }
+          }, entranceSeconds * 1000);
+        };
         entry.playEntrance = () => {
           if (live2d.model !== model) return;
           /* 2.7.1：入场动画开关（vv.entrance）。关掉后切到动态模式直接进待机，
              不播 login 动作；模型本身没有 login 动作时本来就走这个分支。 */
-          const entranceOn = !(config && config.vv && config.vv.entrance === false);
-          if (build.entrance && entranceOn) {
+          if (build.entrance && entranceStillOn()) {
+            if (live2d.entrancePending) return;
+            cancelEntranceWait();
             window.clearTimeout(live2d.idleTimer);
+            live2d.idleTimer = 0;
             live2d.entrancePending = true;
-            const started = manager.startMotion(build.entrance.group, build.entrance.index, 2);
-            Promise.resolve(started).then((ok) => {
-              if (ok === true) {
-                const entranceSpec = (build.library || []).find((item) => item.kind === 'entrance');
-                if (entranceSpec) notifyMotion(entranceSpec, 'entrance');
-              }
-              const entranceMotion = manager.motionGroups
-                && manager.motionGroups[build.entrance.group]
-                && manager.motionGroups[build.entrance.group][build.entrance.index];
-              if (entranceMotion && entranceMotion.setFadeOutTime) entranceMotion.setFadeOutTime(0);
-            }).finally(() => {
-              if (live2d.model === model) live2d.entrancePending = false;
-            });
-            const entranceSeconds = Math.max(1, Number(build.entranceDuration) || 3);
-            live2d.idleTimer = window.setTimeout(() => {
-              if (live2d.model !== model) return;
-              if (manager.isFinished && manager.isFinished()) {
-                live2d.entrancePending = false;
-                startIdle();
-              }
-            }, entranceSeconds * 1000);
+            live2d.entranceQueuedAt = performance.now();
+            maybeStartEntrance();
           } else {
+            cancelEntranceWait();
             live2d.entrancePending = false;
             startIdle();
           }
@@ -3000,6 +3069,8 @@ const THEME_DEFAULTS = {
         }
         window.clearTimeout(live2d.idleTimer);
         live2d.idleTimer = 0;
+        if (live2d.entranceWait) { window.clearTimeout(live2d.entranceWait); live2d.entranceWait = 0; }
+        live2d.entranceQueuedAt = 0;
         live2d.entrancePending = false;
         live2d.idleStarting = false;
         live2d.variantName = '';
@@ -3035,6 +3106,8 @@ const THEME_DEFAULTS = {
         live2d.targetId = id;
         window.clearTimeout(live2d.idleTimer);
         live2d.idleTimer = 0;
+        if (live2d.entranceWait) { window.clearTimeout(live2d.entranceWait); live2d.entranceWait = 0; }
+        live2d.entranceQueuedAt = 0;
         live2d.entrancePending = false;
         live2d.idleStarting = false;
         const cached = live2d.cache.get(id);
@@ -3214,6 +3287,10 @@ const THEME_DEFAULTS = {
           }
           if (live2d.model) setLive2DActive(!document.hidden);
         } else {
+          /* 第49棒：切离动态模式时撤掉还在等开场的入场；之后切回动态会重新走 playEntrance。 */
+          if (live2d.entranceWait) { window.clearTimeout(live2d.entranceWait); live2d.entranceWait = 0; }
+          live2d.entranceQueuedAt = 0;
+          live2d.entrancePending = false;
           setLive2DActive(false);
         }
         const vvLocalPreset = /^local:/.test(String(next.vv.preset)) ? localArtEntry(String(next.vv.preset).slice(6)) : null;
@@ -3384,6 +3461,7 @@ const THEME_DEFAULTS = {
         rainControl.setActive(pageActive);
         setLive2DActive(pageActive && Boolean(config && config.vv.mode === 'live2d'));
         if (pageActive && live2d.model && config && config.vv.mode === 'live2d'
+          && !live2d.entrancePending
           && live2d.manager && live2d.manager.isFinished && live2d.manager.isFinished()
           && live2d.startIdle) {
           live2d.startIdle();
@@ -3408,6 +3486,9 @@ const THEME_DEFAULTS = {
         delete window.__dshWidgetMotion;
         delete window.__dshExvDebug;
         window.clearTimeout(live2d.idleTimer);
+        if (live2d.entranceWait) { window.clearTimeout(live2d.entranceWait); live2d.entranceWait = 0; }
+        live2d.entranceQueuedAt = 0;
+        live2d.entrancePending = false;
         for (const [, entry] of live2d.cache) disposeLive2DEntry(entry);
         live2d.cache.clear();
         live2d.model = null;
