@@ -294,7 +294,7 @@ namespace Ui
                 string home = Path.Combine(string.IsNullOrEmpty(dshHome) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh") : dshHome, "plugins");
                 foreach (PackInfo pack in ui.Packs)
                 {
-                    string folder = pack.Id == "visual" ? "theme-visual" : pack.Id;
+                    string folder = pack.Id == "visual" ? "theme-visual" : (pack.Id == "function" ? "theme-function" : pack.Id);
                     if (Directory.Exists(Path.Combine(home, folder))) return true;
                 }
             }

@@ -1,6 +1,6 @@
 {
   "product": "DSH EXV Theme",
-  "testedDshVersions": ["0.2.2", "0.3.0-rc.4"],
+  "testedDshVersions": ["0.3.0-rc.4", "0.4.0-rc.2"],
   "packs": [
     {
       "id": "cyan-theme",
@@ -41,7 +41,7 @@
     {
       "id": "visual",
       "title": "视觉增强包",
-      "description": "实时 2K/4K 开场动画、无极调色、六盏整窗后效灯（色差 / 镜头感 / 像素光晕）、超高清与本地背景",
+      "description": "实时 2K/4K 开场动画、无极调色、六盏整窗后效灯、超高清与本地背景、动态主人物+（大肥鱼）",
       "group": "visual",
       "source": "${WORKLOAD}/theme-visual",
       "folder": "theme-visual",
@@ -49,6 +49,18 @@
       "required": false,
       "default": true,
       "order": 40
+    },
+    {
+      "id": "function",
+      "title": "功能增强包",
+      "description": "只加功能不改画面：会话消耗余额与账本、组件与 HUD 音效、CV 语音、音乐播放器、全局字体与界面字号、音频响应",
+      "group": "function",
+      "source": "${WORKLOAD}/theme-function",
+      "folder": "theme-function",
+      "bundle": "dsh-exv-theme-function",
+      "required": false,
+      "default": true,
+      "order": 50
     }
   ]
 }
