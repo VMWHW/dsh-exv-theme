@@ -1,5 +1,6 @@
-<img width="843" height="434" alt="image" src="https://github.com/user-attachments/assets/ce7bef4e-e541-4553-9228-b1534a14dd37" /># DSH EXV THEME
+# DSH EXV THEME
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 WIN10 直角科幻风 HUD 主题包，整包自包含，不联网，不依赖外部资源服务。
+
 A Windows 10-style self-contained sci-fi HUD theme for DeepSeek Harness, no network calls, no external asset server.
 
 <img width="720" height="405" alt="EXV-boot-visual-0 1 1-release-720" src="https://github.com/user-attachments/assets/5e9ee558-d405-4b7d-8ca1-d1226a092992" />
