@@ -203,15 +203,40 @@ export function apply(ctx) {
     }
   };
 
+  /* 第59棒续：新版宿主把工作区存储升到 v3（workspace + environments），workspace 记录里不再有 path，
+     目录挂在 registry.environments 上（宿主自己创建会话时就是 registry.environments.mainDirectory(defaultEnvironmentId)）。
+     旧宿主记录仍自带 path → 两条都认；只有记录里没有 path 时才去问 environments，取不到就跳过。 */
+  const workspaceDir = (registry, item) => {
+    if (!item) return '';
+    if (typeof item.path === 'string' && item.path) return item.path;
+    const envs = registry && registry.environments;
+    if (envs && typeof envs.mainDirectory === 'function' && item.defaultEnvironmentId) {
+      try {
+        const dir = envs.mainDirectory(item.defaultEnvironmentId);
+        if (typeof dir === 'string' && dir) return dir;
+      } catch (error) { /* ignore */ }
+    }
+    return '';
+  };
+
   const workspaceList = () => {
     const registry = readRegistry('workspaceRegistry');
     if (!registry || typeof registry.list !== 'function') return [];
     try {
-      return registry.list().map((item) => ({
-        id: String(item && item.id ? item.id : ''),
-        title: String(item && item.title ? item.title : ''),
-        path: String(item && item.path ? item.path : ''),
-      })).filter((item) => item.path);
+      const list = registry.list();
+      const seen = {};
+      const out = [];
+      (Array.isArray(list) ? list : []).forEach((item) => {
+        const dir = workspaceDir(registry, item);
+        if (!dir || seen[dir]) return;
+        seen[dir] = true;
+        out.push({
+          id: String(item && item.id ? item.id : ''),
+          title: String(item && item.title ? item.title : ''),
+          path: dir,
+        });
+      });
+      return out;
     } catch (error) {
       return [];
     }

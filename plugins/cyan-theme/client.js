@@ -3770,6 +3770,8 @@ const VV_OPTIONS = [
       '.dsh-accent-cards[data-overridden] > * { pointer-events: none; }',
       '.dsh-bg-row[data-overridden] { opacity: 0.42; filter: grayscale(1); cursor: not-allowed; }',
       '.dsh-bg-row[data-overridden] > * { pointer-events: none; }',
+      '.dsh-bg-section[data-vv-overridden] > :not(.dsh-bg-hint) { opacity: 0.42; filter: grayscale(1); cursor: not-allowed; }',
+      '.dsh-bg-section[data-vv-overridden] > :not(.dsh-bg-hint) > * { pointer-events: none; }',
       '.dsh-bg-overridden-note { color: #ff9b4d !important; }',
       /* 色相滑条：光谱底 + 细条形滑块（上下出框，悬停填满） */
       '.dsh-slider-hue { background: linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%) !important; border-color: rgba(0, 0, 0, 0.55) !important; overflow: visible; }',
@@ -3813,6 +3815,8 @@ const VV_OPTIONS = [
       '.dsh-lamp.dsh-lamp.dsh-lamp.dsh-lamp .dsh-lamp-caption { font-size: 11px; line-height: 1.2; letter-spacing: 0.06em; color: rgba(var(--dsh-accent-text-rgb), 0.80) !important; text-shadow: none; white-space: nowrap; }',
       '.dsh-lamp.dsh-lamp.dsh-lamp.dsh-lamp:focus-visible .dsh-lamp-face { outline: 1px solid var(--dsh-accent-text); outline-offset: 2px; }',
       '.dsh-lamp-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }',
+      /* 第52棒：单颗特效灯（功能包的总开关在用）——只占一列，不让 6 列灯排留出空位。 */
+      '.dsh-lamp-strip.dsh-lamp-strip-single { grid-template-columns: minmax(0, 72px); }',
       '.dsh-lamp-strip[data-locked] { opacity: 0.40; pointer-events: none; filter: saturate(0.3); }',
       '.dsh-lamp-note { font-size: 11px; line-height: 1.5; color: rgba(var(--dsh-accent-text-rgb), 0.66); }',
       '.dsh-bg-cards[data-overridden] { opacity: 0.42; filter: grayscale(1); cursor: not-allowed; }',
@@ -4820,23 +4824,32 @@ const VV_OPTIONS = [
 
     function Segmented({ options, value, onChange }) {
       const index = Math.max(0, options.findIndex((option) => option.id === value));
+      /* 第51棒：选项可以带 disabled —— 置灰、跳过点击 / 键盘，滑块位置与其它选项行为不变。 */
       return h('div', { className: 'dsh-mode', role: 'radiogroup', style: { '--dsh-mode-count': String(options.length) } },
         h('div', { className: 'dsh-mode-thumb', style: { transform: `translateX(${index * 100}%)` } }),
-        options.map((option) => h('div', {
-          key: option.id,
-          className: 'dsh-mode-item',
-          role: 'radio',
-          'aria-checked': option.id === value ? 'true' : 'false',
-          'data-active': option.id === value ? '' : undefined,
-          tabIndex: 0,
-          onClick: () => onChange(option.id),
-          onKeyDown: (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              onChange(option.id);
-            }
-          },
-        }, option.label)),
+        options.map((option) => {
+          const disabled = Boolean(option.disabled);
+          return h('div', {
+            key: option.id,
+            className: 'dsh-mode-item',
+            role: 'radio',
+            'aria-checked': option.id === value ? 'true' : 'false',
+            'aria-disabled': disabled ? 'true' : undefined,
+            'data-active': option.id === value ? '' : undefined,
+            'data-disabled': disabled ? '' : undefined,
+            title: disabled ? (option.disabledHint || '当前不可用') : undefined,
+            tabIndex: disabled ? -1 : 0,
+            style: disabled ? { opacity: 0.38, cursor: 'not-allowed' } : undefined,
+            onClick: () => { if (!disabled) onChange(option.id); },
+            onKeyDown: (event) => {
+              if (disabled) return;
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onChange(option.id);
+              }
+            },
+          }, option.label);
+        }),
       );
     }
 
@@ -7495,9 +7508,6 @@ const VV_OPTIONS = [
           'data-muted': muted ? '' : undefined,
           'data-drop': over ? '' : undefined,
           'data-bad': bad ? '' : undefined,
-          title: muted
-            ? '第二批关掉时这四格不参与'
-            : (empty ? '把功能池里的小方块拖到这里' : '拖回功能池可以腾出这一格'),
           ref: (node) => { cellRefs.current[slot] = node; },
         };
         if (!empty && !muted) attrs.onPointerDown = (event) => startDrag(event, id, slot);
@@ -7516,7 +7526,7 @@ const VV_OPTIONS = [
       const lines = [['nw', 'n', 'ne'], ['w', null, 'e'], ['sw', 's', 'se']];      const gridNodes = [];
       lines.forEach((line) => line.forEach((slot) => {
         if (!slot) {
-          gridNodes.push(h('div', { key: 'center', className: 'dsh-sm-cell', 'data-center': '', title: '焦点框（固定，不参与装配）' },
+          gridNodes.push(h('div', { key: 'center', className: 'dsh-sm-cell', 'data-center': '' },
             h('div', { className: 'dsh-sm-frame' })));
           return;
         }
@@ -7529,7 +7539,7 @@ const VV_OPTIONS = [
         className: 'dsh-sm-pool',
         'data-drop': drag && drag.over && drag.over.type === 'pool' ? '' : undefined,
       }, pool.length === 0
-        ? h('div', { className: 'dsh-sm-pool-empty' }, '功能已经全部装在格子里了。把某个格子里的功能拖回这里，就能腾出位置重新放。')
+        ? null
         : pool.map((feature) => h('div', {
           key: feature.id,
           className: 'dsh-sm-chip',
@@ -7557,24 +7567,18 @@ const VV_OPTIONS = [
       const ghostNode = ghost && hostRef.current && createPortal ? createPortal(ghost, hostRef.current) : ghost;
 
       return h('div', { className: 'dsh-bg-section' },
-        h('div', { className: 'dsh-sm-note' }, '全局菜单是独立设置：不进主题配置、不进预设，也不参与底部的「保存 / 应用」草稿，改完即时生效。'),
         switchRow('全局菜单', h(Switch, { on: settings.on, onChange: (next) => commit({ on: next }) })),
         switchRow('第二批 5~8', h('span', { className: settings.on ? '' : 'dsh-sm-disabled' },
           h(Switch, { on: settings.second, onChange: (next) => commit({ second: next }) }))),
-        h('div', { className: 'dsh-sm-note' }, settings.on
-          ? '关掉第二批后，5~8 四格不会出现在菜单里，装在那四格的功能会自动退回功能池。'
-          : '总开关关着：右键长按不再呼出菜单（宿主的原生右键菜单照常），第二批的开关也先不可用。'),
         h('div', { className: 'dsh-bg-group-title' }, '九宫格摆位'),
         h('div', { className: 'dsh-sm-grid' }, gridNodes),
-        h('div', { className: 'dsh-sm-note' }, '外圈八格对应菜单里的八个母格（上 / 右 / 下 / 左，加四个对角）；正中的细框是鼠标处那个焦点框，固定不参与装配。虚线 + 号的格子表示还没装配。'),
-        h('div', { className: 'dsh-sm-status' }, status || '把功能池里的小方块拖到九宫格上就装进去；拖回功能池腾出位置，也可以直接拖到另一个空格子上。'),
+        h('div', { className: 'dsh-sm-status' }, status || '请直接左键按住拖动功能母格到对应位置完成装载,需要替换时请先移除已存在的母格'),
         h('div', { className: 'dsh-sm-sum' }, '菜单会显示：' + (menuSummary || '（空白，只有中心框）') + (settings.second ? '' : '（第二批关着）')),
         superMenuPersistOk() ? null : h('div', { className: 'dsh-sm-warn' }, '这一页的设置写不进浏览器存储（可能配额满了），改动只在当前窗口有效。'),
         h('div', { className: 'dsh-bg-group-title' }, '功能池'),
         poolNode,
-        h('div', { className: 'dsh-sm-note' }, '把池子里的小方块拖到九宫格上就装进去（松手前目标格子会整块高亮）；格子已经占用时不能直接替换，先把那一格的功能拖回池子腾出位置，再放新的。'),
         h('div', { className: 'dsh-bg-group-title' }, '功能配置'),
-        h('div', { className: 'dsh-sm-note' }, '给「需要内容」的功能填实际东西（现在只有「打开路径」）。名称最多 12 字；路径要写完整绝对路径，例如 C:\\DSH Workload 或 \\\\NAS\\share。没配内容的「打开路径」拖进母格会显示成不可用（警戒线）。'),
+        h('div', { className: 'dsh-sm-note' }, '目前仅支持 打开路径 功能母格,名称最多12字符,要求绝对路径'),
         h('div', { className: 'dsh-sm-tree' },
           h('div', {
             className: 'dsh-sm-tree-root',
@@ -7598,7 +7602,6 @@ const VV_OPTIONS = [
                 value: row.label,
                 maxLength: SUPER_PATH_NAME_MAX,
                 placeholder: '名称',
-                title: '名称最多 ' + SUPER_PATH_NAME_MAX + ' 个字',
                 onChange: (event) => updatePathRow(row.id, { label: event.target.value.slice(0, SUPER_PATH_NAME_MAX) }),
               }),
               h('input', {
@@ -7606,13 +7609,11 @@ const VV_OPTIONS = [
                 value: row.path,
                 placeholder: 'C:\\绝对路径',
                 'data-bad': row.path.trim() && !superPathIsAbsolute(row.path.trim()) ? '' : undefined,
-                title: '要打开的完整绝对路径（文件夹或文件）',
                 onChange: (event) => updatePathRow(row.id, { path: event.target.value }),
               }),
               h('button', {
                 type: 'button',
                 className: 'dsh-sm-row-del',
-                title: '删除这条',
                 onClick: () => removePathRow(row.id),
               }, '×'))),
             h('button', {
@@ -7708,6 +7709,8 @@ const VV_OPTIONS = [
         });
         return values;
       });
+      /* 第58棒（vv 口径）：增强包内容归属增强包页——「动态主人物+」是视觉增强包的 section，
+         只出现在 视觉增强包 页签里，随包存在、随包移除一起消失；本体主树不掺入增强包专属节点。 */
       const activePack = editorPacks.find((pack) => pack.id === packId) || null;
       const activeLeaves = React.useMemo(
         () => (activePack ? flattenPackSections(activePack) : []),
@@ -8292,7 +8295,8 @@ const VV_OPTIONS = [
         /* 2.9.0：全局菜单不再挂在树里——入口挪到增强包选择框上面那颗独立按钮
            （图标是战地 2042 那种加载动画，悬停 / 打开时滑出）。node 仍然是 'menu'。 */
       ];
-
+      /* 第58棒：视觉增强包可以在自己的 sections 里声明 treeRoot: true，把这一节提到左侧主树里当独立根节点
+         （「动态主人物+」，插在 after 指定的根后面）。点击仍然走增强包的草稿 / 应用流程。 */
       const nodeLabel = (() => {
         if (activePack) return (activePack.title || '增强包设置') + (activeSection && activeSection.title ? ' / ' + activeSection.title : '');
         if (node === 'menu') return '全局菜单';
@@ -8334,6 +8338,11 @@ const VV_OPTIONS = [
         if (id === 'vv') return h('svg', common,
           h('circle', { cx: '6', cy: '3.1', r: '1.8' }),
           h('path', { d: 'M2.4 10.6c0-2 1.6-3.4 3.6-3.4s3.6 1.4 3.6 3.4' }));
+        /* 第58棒：动态主人物+（人形 + 右上角加号） */
+        if (id === 'live2dplus') return h('svg', common,
+          h('circle', { cx: '5', cy: '3.4', r: '1.7' }),
+          h('path', { d: 'M1.7 10.4c0-1.9 1.5-3.2 3.3-3.2s3.3 1.3 3.3 3.2' }),
+          h('path', { d: 'M9.6 2.6v3.2M8 4.2h3.2' }));
         if (id === 'hud') return h('svg', common,
           h('path', { d: 'M1.6 3.2h8.8v6.4H1.6z' }),
           h('path', { d: 'M1.6 3.2h4.2v1.6H1.6z', fill: 'currentColor', stroke: 'none' }));
@@ -8436,7 +8445,22 @@ const VV_OPTIONS = [
                  包拿到当前草稿值自己画，基座只负责当成一行挂上去。 */
               if (typeof item.render !== 'function') return null;
               try {
-                const node = item.render(values);
+                /* 第51棒：自定义行拿到草稿 setter / 刷新 / 当前主题强调色，旧包忽略多余参数即可。 */
+                /* 第51棒（功能微调）：自定义行也可标 item.live；setValue(key,next,live) 第三参或 item.live 为真时立即写配置并回读草稿。 */
+                const customLive = Boolean(item.live);
+                const helpers = {
+                  live: customLive,
+                  setValue: (key, next, live) => {
+                    setPackValue(key, next);
+                    if (live === true || (live !== false && customLive)) {
+                      try { if (activePack.set) activePack.set({ [key]: next }); } catch (error) { /* ignore */ }
+                      refreshPackDraft();
+                    }
+                  },
+                  refresh: refreshPackDraft,
+                  themeAccent: () => accentHex((draft && draft.theme && draft.theme.accent) || (store.get().theme && store.get().theme.accent)),
+                };
+                const node = item.render(values, helpers);
                 return node || null;
               } catch (error) {
                 return null;
@@ -8450,7 +8474,65 @@ const VV_OPTIONS = [
               return h('div', { className: 'dsh-bg-group-title' }, item.text);
             }
             if (item.type === 'switch') {
-              return row(item.label, h(Switch, { on: value !== false, onChange: (next) => setPackValue(item.key, next) }));
+              /* 第51棒（功能微调）：增强包开关也可标 live —— 拨动立即写配置并回读草稿，与 live 分段 / 滑条同一手感；不标仍走草稿。 */
+              const control = h(Switch, {
+                on: value !== false,
+                onChange: (next) => {
+                  setPackValue(item.key, next);
+                  if (item.live) {
+                    try { if (activePack.set) activePack.set({ [item.key]: next }); } catch (error) { /* ignore */ }
+                    refreshPackDraft();
+                  }
+                },
+              });
+              return item.live ? liveRow(item.label, control) : row(item.label, control);
+            }
+            if (item.type === 'themeSwitch') {
+              /* 第52棒：功能包里的开关直接链接主题 store 的一个状态（音频响应的「鼠标视差」链接格阵 parallax.grid.enabled）。
+                 外观复用同一个 Switch 组件、始终即时（liveRow）；经 patchLive 写同一份 theme store + 草稿，所以和背景设置里的原开关双向同步。 */
+              let themeNow = null;
+              try { themeNow = store && typeof store.get === 'function' ? store.get() : draftRef.current; } catch (error) { themeNow = draftRef.current; }
+              let themeOn = false;
+              try { themeOn = typeof item.get === 'function' ? Boolean(item.get(themeNow)) : false; } catch (error) { themeOn = false; }
+              const themeSwitch = h(Switch, {
+                on: themeOn,
+                onChange: (next) => {
+                  let partial = null;
+                  try { partial = typeof item.patch === 'function' ? item.patch(next, themeNow) : null; } catch (error) { partial = null; }
+                  if (!partial) return;
+                  try { patchLive(partial); } catch (error) { try { store.patch(partial); } catch (ignored) { /* ignore */ } }
+                },
+              });
+              return liveRow(item.label, themeSwitch);
+            }
+            if (item.type === 'lamp') {
+              /* 第52棒：单个布尔开关的「特效灯 / 驾驶舱按钮灯」皮面 —— 直接复用 2.6.2 的 .dsh-lamp 全套 CSS 与结构
+                 （方形实线框灯面 + 内框 + 下方文字；亮 = 实心主色 + 独立泛光）。点亮为 true，再点熄灭。
+                 标 live 时和 live switch 一样立即写配置并回读草稿；不标仍走草稿 → 应用 / 保存。 */
+              const lampOn = value === true;
+              const lampCaption = item.caption || item.label || '';
+              const lampControl = h('div', { className: 'dsh-lamp-box' },
+                h('div', { className: 'dsh-lamp-strip dsh-lamp-strip-single', 'data-single': '' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-lamp',
+                    'data-on': lampOn ? '' : undefined,
+                    role: 'switch',
+                    'aria-checked': lampOn ? 'true' : 'false',
+                    'aria-label': item.ariaLabel || item.label || lampCaption || '开关',
+                    title: item.hint || ((lampOn ? '关闭「' : '开启「') + lampCaption + '」'),
+                    onClick: () => {
+                      const next = !lampOn;
+                      setPackValue(item.key, next);
+                      if (item.live) {
+                        try { if (activePack.set) activePack.set({ [item.key]: next }); } catch (error) { /* ignore */ }
+                        refreshPackDraft();
+                      }
+                    },
+                  },
+                    h('span', { className: 'dsh-lamp-face' }, h('span', { className: 'dsh-lamp-inner' })),
+                    h('span', { className: 'dsh-lamp-caption' }, lampCaption))));
+              return item.live ? liveRow(item.label, lampControl) : row(item.label, lampControl);
             }
             if (item.type === 'button') {
               /* 3.0final：功能包要的「试听」这类一次性动作。按钮不占设置值，
@@ -8487,7 +8569,13 @@ const VV_OPTIONS = [
                       const next = lampList.indexOf(option.id) >= 0
                         ? lampList.filter((id) => id !== option.id)
                         : lampList.concat([option.id]);
-                      setPackValue(item.key, lampOrder.filter((id) => next.indexOf(id) >= 0));
+                      const ordered = lampOrder.filter((id) => next.indexOf(id) >= 0);
+                      setPackValue(item.key, ordered);
+                      /* 第58棒：灯行也可标 live（动态主人物+ 的表情 / 状态灯即时生效） */
+                      if (item.live) {
+                        try { if (activePack.set) activePack.set({ [item.key]: ordered }); } catch (error) { /* ignore */ }
+                        refreshPackDraft();
+                      }
                     },
                   },
                     h('span', { className: 'dsh-lamp-face' }, h('span', { className: 'dsh-lamp-inner' })),
@@ -8612,8 +8700,14 @@ const VV_OPTIONS = [
                   refreshPackDraft();
                 }
               };
+              /* 第51棒：选项 disabled 可以是布尔值，也可以是草稿 / 当前主题的函数。 */
+              const segOptions = (item.options || []).map((option) => {
+                let off = false;
+                try { off = typeof option.disabled === 'function' ? Boolean(option.disabled(values)) : Boolean(option.disabled); } catch (error) { off = false; }
+                return { ...option, disabled: off };
+              });
               const segControl = h(Segmented, {
-                options: item.options || [],
+                options: segOptions,
                 value: String(value),
                 onChange: applySeg,
               });
@@ -8641,8 +8735,7 @@ const VV_OPTIONS = [
             h('svg', { viewBox: '0 0 64 64', width: '48', height: '48', fill: 'none', stroke: accentRgba(0.35), strokeWidth: '1.5', 'aria-hidden': 'true' },
               h('path', { d: 'M32 6 58 32 32 58 6 32Z' }),
               h('path', { d: 'M32 20 44 32 32 44 20 32Z', stroke: accentRgba(0.16) })),
-            h('div', { className: 'dsh-bg-empty-title' }, '展开左侧分组，选择一个设置页'),
-            h('div', { className: 'dsh-bg-hint' }, '改动只进草稿；保存 / 应用后生效，预设也一样。'));
+            h('div', { className: 'dsh-bg-empty-title' }, '展开左侧分组，选择一个设置页'));
         }
         if (node === 'hud/accent') {
           const accentValue = accentHex(draft.theme && draft.theme.accent);
@@ -8668,7 +8761,7 @@ const VV_OPTIONS = [
               h('div', { className: 'dsh-bg-card-text' }, preset.label));
           });
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '主色会带动界面、描边、光效、背景网格、扫描波、组件与开场动画；压在主色上的文字按亮度自动选黑或白。选好之后点「应用 / 保存」，重启 DSH 生效。'),
+
             overrides['theme.accent']
               ? h('div', { className: 'dsh-bg-hint dsh-bg-overridden-note' }, overrideTip('theme.accent') + '（去增强包页调整）')
               : null,
@@ -8714,7 +8807,7 @@ const VV_OPTIONS = [
               activeId: ((draft.background.local || {}).id) || '',
               onPick: (id) => patch({ background: { preset: 'local', local: { id } } }),
               onClear: (id) => { if (((draft.background.local || {}).id) === id) patch({ background: { preset: 'default', local: { id: '' } } }); },
-              hint: '导入后会自动切到这张图；配置里只存引用，图片本体在这个客户端的本地库里（换机器就没了）。',
+
             }),
             draft.background.preset === 'local'
               ? h('div', { className: 'dsh-bg-section' },
@@ -8724,7 +8817,7 @@ const VV_OPTIONS = [
                     value: ((draft.background.local || {}).fit) || 'cover',
                     onChange: (id) => patch({ background: { local: { fit: id } } }),
                   })),
-                  h('div', { className: 'dsh-bg-hint' }, '填充 = 铺满裁边；适应 = 整张图可见（留黑边）；拉伸 = 拉满；平铺 = 原尺寸重复；居中 = 原尺寸居中（下面可以再调大小和位置）。'),
+
                   ...(((draft.background.local || {}).fit) === 'center' ? [
                     sliderRow('图片大小', ((draft.background.local || {}).scale) || 100, 10, 300,
                       (next) => patchLive({ background: { local: { scale: next } } }), (value) => `${value}%`, 100),
@@ -8732,13 +8825,13 @@ const VV_OPTIONS = [
                       (next) => patchLive({ background: { local: { x: next } } }), (value) => `${value}%`, 0),
                     sliderRow('垂直位置', ((draft.background.local || {}).y) || 0, -100, 100,
                       (next) => patchLive({ background: { local: { y: next } } }), (value) => `${value}%`, 0),
-                    h('div', { className: 'dsh-bg-hint' }, '位置是相对屏幕中心挪动的百分比（100% = 半屏），拖动即时生效。'),
+
                   ] : []))
               : null,
             draft.background.preset === 'solid'
               ? h('div', { className: 'dsh-bg-section' },
                   groupTitle('纯色背景'),
-                  h('div', { className: 'dsh-bg-hint' }, '拖动即时生效；预设会一起记住这个颜色。默认 #151517 就是 DSH 深色主题自己的底色。'),
+
                   sliderRow('色相', solidHsl[0], 0, 360,
                     (next) => patchLive({ background: { solidColor: hslToHex(next, solidHsl[1], solidHsl[2]) } }),
                     (value) => value + '°', 0, 'hue'),
@@ -8754,7 +8847,7 @@ const VV_OPTIONS = [
             sliderRow('背景亮度', draft.background.brightness, 0, 100,
               (next) => patchLive({ background: { brightness: next } }),
               (value) => `${value}%`, THEME_DEFAULTS.background.brightness),
-            h('div', { className: 'dsh-bg-hint' }, '只往暗处调：100% 是原图，0% 全黑。压暗的是背景图这一层，格阵、代码雨、主人物和 LOGO 都不受影响；增强包的超高清背景也吃这一项。'),
+
             ...parallaxRows('bg'),
             groupTitle('位移呼吸'),
             ...breathingRows('background', draft.background.breathing));
@@ -8776,7 +8869,10 @@ const VV_OPTIONS = [
             : mode === 'live2d'
               ? cardList(live2dCards.rest, draft.vv.live2d, (id) => patch({ vv: { mode: 'live2d', live2d: id } }), live2dCards.folders)
               : groupTitle('主人物已关闭');
-          return h('div', { className: 'dsh-bg-section' },
+          return h('div', { className: 'dsh-bg-section', 'data-vv-overridden': overrides['theme.vv'] ? '' : undefined },
+            overrides['theme.vv']
+              ? h('div', { className: 'dsh-bg-hint dsh-bg-overridden-note' }, overrideTip('theme.vv') + '（去「动态主人物+」页调整）')
+              : null,
             h(Segmented, {
               options: MODE_OPTIONS,
               value: draft.vv.mode,
@@ -8790,7 +8886,7 @@ const VV_OPTIONS = [
                 activeId: /^local:/.test(String(draft.vv.preset)) ? String(draft.vv.preset).slice(6) : '',
                 onPick: (id) => patch({ vv: { mode: 'static', preset: 'local:' + id } }),
                 onClear: (id) => { if (String(draft.vv.preset) === 'local:' + id) patch({ vv: { preset: 'vv' } }); },
-                hint: '建议用透明底立绘；最长边压到 1600px 以内。位置和大小用下面的滑条调，和内置静态卡一样。',
+                hint: '建议使用透明底PNG格式,最大1600*1600',
               }),
             ] : []),
             ...(mode === 'static' ? [
@@ -8814,7 +8910,7 @@ const VV_OPTIONS = [
               ] : []),
               groupTitle('动作'),
               row('入场动画', h(Switch, { on: draft.vv.entrance !== false, onChange: (next) => patch({ vv: { entrance: next } }) })),
-              h('div', { className: 'dsh-bg-hint' }, '切到动态模式时先播一次模型自带的入场动作（login），播完接待机；关掉就直接进待机。'),
+
             ] : []),
             groupTitle('动态性能'),
             row('动态帧率', h(Segmented, {
@@ -8827,7 +8923,7 @@ const VV_OPTIONS = [
               value: String(draft.vv.renderScale || 'auto'),
               onChange: (id) => patch({ vv: { renderScale: id } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '自动 = 跟屏幕 DPR（上限 2×）；手动档 2× 最清晰，也更吃显存与填充率。渲染器只在创建时定分辨率，所以改完保存后要完全退出 DSH 才生效。'),
+            h('div', { className: 'dsh-bg-hint' }, '自动模式下跟随屏幕DPR,更大的分辨率会吃更多显存,但总体性能开销不大'),
             mode === 'live2d' ? null : h('div', { className: 'dsh-bg-hint' }, '当前主人物不是动态模式，帧率切到动态后生效。'),
             ...parallaxRows('vv'),
             groupTitle('位移呼吸'),
@@ -8845,13 +8941,13 @@ const VV_OPTIONS = [
               activeId: /^local:/.test(String(draft.logos.preset)) ? String(draft.logos.preset).slice(6) : '',
               onPick: (id) => patch({ logos: { preset: 'local:' + id } }),
               onClear: (id) => { if (String(draft.logos.preset) === 'local:' + id) patch({ logos: { preset: 'default' } }); },
-              hint: '本地 LOGO 原样显示（不跟主题色）；建议用透明底、最长边 1024px 以内。',
+              hint: '建议使用透明底PNG格式,最大1024*1024',
             }),
             row('显示 LOGO', h(Switch, { on: draft.logos.enabled, onChange: (next) => patch({ logos: { enabled: next } }) })),
             row('LOGO 位置', h(CornerPad, { value: draft.logos.corner, onChange: (id) => patch({ logos: { corner: id } }) })),
             sliderRow('水平边距', draft.logos.marginX, 0, 600, (next) => patchLive({ logos: { marginX: next } }), (value) => `${value}px`, THEME_DEFAULTS.logos.marginX),
             sliderRow('垂直边距', draft.logos.marginY, 0, 600, (next) => patchLive({ logos: { marginY: next } }), (value) => `${value}px`, THEME_DEFAULTS.logos.marginY),
-            h('div', { className: 'dsh-bg-hint' }, '边距按吸附角算：选右上角时，横向从右边、纵向从上边往屏幕里量；换角时参照边跟着换。'),
+
             sliderRow('LOGO 大小', draft.logos.size, 75, 225, (next) => patchLive({ logos: { size: next } }), (value) => `${value}px`, THEME_DEFAULTS.logos.size),
             ...parallaxRows('logos'),
             groupTitle('位移呼吸'),
@@ -8867,16 +8963,16 @@ const VV_OPTIONS = [
               value: effect,
               onChange: (id) => patch({ rain: { effect: id } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, effect === 'rain'
-              ? '代码雨是沿着格阵的格点轨道落的竖直雨丝；格阵关掉时它照样能跑，但看起来会失去参照。'
-              : '流星雨是斜着落下的代码雨头部（没有身体方块），落过的格点会留下像全屏扫描波那样的余晖。它和代码雨互斥，同一时刻只跑一种。'),
+
+
+
             row(effect === 'rain' ? '显示代码雨' : '显示流星雨', h(Switch, { on: draft.rain.enabled, onChange: (next) => patch({ rain: { enabled: next } }) })),
             row('头部光晕', h(Segmented, {
               options: RAIN_GLOW_OPTIONS,
               value: draft.rain.headGlow || 'glow',
               onChange: (id) => patch({ rain: { headGlow: id } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '无光只留头部亮块；发光是原来的圆形泛光；强光在发光之上再拉一条左右散开的细长光束。两种特效共用这一档。'),
+
             sliderRow('密度', draft.rain.density, 25, 200, (next) => patchLive({ rain: { density: next } }), (value) => `${value}%`, THEME_DEFAULTS.rain.density),
             ...(effect === 'rain' ? [
               row('代码雨模式', h(Segmented, {
@@ -8889,7 +8985,7 @@ const VV_OPTIONS = [
                 (low, high) => (low === high ? `${low} 格` : `${low}–${high} 格`),
                 THEME_DEFAULTS.rain.lengthMin, THEME_DEFAULTS.rain.lengthMax),
               sliderRow('速度', draft.rain.speed, 25, 200, (next) => patchLive({ rain: { speed: next } }), (value) => `${value}%`, THEME_DEFAULTS.rain.speed),
-              h('div', { className: 'dsh-bg-hint' }, '长度区间决定每串雨丝有多少格；已经落下来的雨丝保持原长，靠自然换代（几秒内）换成新长度。速度是整体倍率（每串自带一点随机差），拖滑条时所有雨丝当场变速。'),
+
             ] : [
               rangeRow('入射角区间', 15, 90, draft.rain.meteorAngleMin, draft.rain.meteorAngleMax,
                 (nextLow, nextHigh) => patchLive({ rain: { meteorAngleMin: nextLow, meteorAngleMax: nextHigh } }),
@@ -8902,19 +8998,19 @@ const VV_OPTIONS = [
                 value: draft.rain.meteorMode,
                 onChange: (id) => patch({ rain: { meteorMode: id } }),
               })),
-              h('div', { className: 'dsh-bg-hint' }, '入射角是相对水平线的角度（90° 垂直下落、越小越斜）；速度 100% ≈ 每秒 22 格（集束的子弹自带 1.5 倍加成）。尾迹是流星划过之后格点上留下的余晖时长（和全屏扫描波同一套衰减，0 就没有尾迹）。'),
-              h('div', { className: 'dsh-bg-hint' }, '火力网：掉出屏幕就补，连绵不断。集束：从一小片区域同时射出、朝左右两侧散开，这一波全部飞出画面之后才开始下一轮倒计时（4–7 秒），中途不会把还在飞的弹头挪走。'),
-              h('div', { className: 'dsh-bg-hint' }, '每颗弹头有一个固定的亮度档差（0.85–1.15，只体现在光晕大小上）；飞行途中光晕会随机短暂缩到 30%，模拟大气不均匀折射的闪烁——这两项写死在渲染里，不占设置项。'),
+
+
+
             ]),
             sliderRow('整体不透明度', draft.rain.opacity, 0, 100, (next) => patchLive({ rain: { opacity: next } }), (value) => `${value}%`, THEME_DEFAULTS.rain.opacity),
-            h('div', { className: 'dsh-bg-hint' }, '不透明度只影响这一层特效，格阵、涟漪、扫描波和各种照明都不受影响。'));
+            );
         }
 
         if (node === 'grid/main') {
           return h('div', { className: 'dsh-bg-section' },
             row('显示格阵', h(Switch, { on: draft.rain.grid, onChange: (next) => patch({ rain: { grid: next } }) })),
             sliderRow('格子大小', draft.rain.cellSize, 8, 24, (next) => patchLive({ rain: { cellSize: next } }), (value) => `${value}px`, CELL_SIZE_BY_SCALE[draft.ui.scale] || 16),
-            h('div', { className: 'dsh-bg-hint' }, '格子大小和间距是两件事：这里只管每个方格（以及代码雨的字符块）多大，间距由「HUD → 界面比例」决定。两者都改的时候，间距会保证至少留 2px 间隙。'),
+            h('div', { className: 'dsh-bg-hint' }, '只修改格子的大小,间距由 HUD-界面比例 决定'),
             sliderRow('底色亮度', draft.rain.gridBrightness, 0, 200, (next) => patchLive({ rain: { gridBrightness: next } }), (value) => `${value}`, THEME_DEFAULTS.rain.gridBrightness),
             row('亮度呼吸', h(Switch, { on: draft.rain.gridBreathing.enabled, onChange: (next) => patch({ rain: { gridBreathing: { enabled: next } } }) })),
             sliderRow('呼吸幅度', draft.rain.gridBreathing.amplitude, 0, 100, (next) => patchLive({ rain: { gridBreathing: { amplitude: next } } }), (value) => `${value}`, THEME_DEFAULTS.rain.gridBreathing.amplitude),
@@ -8932,8 +9028,8 @@ const VV_OPTIONS = [
               value: String(draft.rain.resolution),
               onChange: (id) => patch({ rain: { resolution: Number(id) } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '这一档是画布清晰度（格阵与代码雨共用一块画布），和格子大小、界面比例都无关：想要更细的格子调「格子大小」，想要更疏的间距调「HUD → 界面比例」。'),
-            h('div', { className: 'dsh-bg-hint' }, '背景层只有一条循环：格阵点亮、涟漪、扫描波、各种照明和代码雨都跟着「背景层帧率」走。30 帧最省电，但照明和涟漪会略微发顿；90 / 120 帧只在指针在高刷屏上快速移动时才看得出区别，代价是 CPU/GPU 一起上去。'));
+            h('div', { className: 'dsh-bg-hint' }, '更大的分辨率会导致指数级上涨的性能开销,请谨慎选择'),
+            h('div', { className: 'dsh-bg-hint' }, '选择目视观感可接受的最低档位即可,不必拉过高,过犹不及'));
         }
 
         if (node === 'grid/light') {
@@ -9018,7 +9114,7 @@ const VV_OPTIONS = [
 
         if (node === 'presets') {
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '点卡片只把预设载入草稿（含 HUD 布局）；按「应用 / 保存」才真正生效。选中一个预设后，可以用底部的「删除预设」把它删掉。'),
+
             h(PresetSection, {
               config: saved,
               onLoad: loadPreset,
@@ -9036,30 +9132,30 @@ const VV_OPTIONS = [
 
         if (node === 'perf') {
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '毛玻璃要实时采样「它背后的像素」，而背景画布每帧都在变，是合成阶段最贵的一项。这里的开关都是本机设置，不进预设，改完立刻生效。'),
+            h('div', { className: 'dsh-bg-hint' }, '毛玻璃对低性能机器的开销相当大,且随着区域的大小而指数级增大;但对高性能机器的影响微乎其微'),
             groupTitle('毛玻璃'),
             liveRow('输入栏', h(Segmented, {
               options: GLASS_COMPOSER_OPTIONS,
               value: perfGlass.composer,
               onChange: (id) => setPerfGlass({ composer: id }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '自动：焦点在输入框里、或正在思考时改成实底（这两个时候没人盯着毛玻璃看），失焦且不思考时恢复毛玻璃。'),
+
             liveRow('侧栏', h(Switch, {
               on: perfGlass.side,
               onChange: (next) => setPerfGlass({ side: next }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '左右两栏一起管：关掉后改成实底 + 细边，不再每帧重采样背景。'),
+
             liveRow('会话面板', h(Switch, {
               on: perfGlass.session,
               onChange: (next) => setPerfGlass({ session: next }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '单独管右上角会话面板的毛玻璃：默认开；关掉后改为 94% 近实底、去掉实时模糊，文字仍清晰，不影响输入栏与左右两栏。'),
+
             groupTitle('长对话'),
             liveRow('按需排版', h(Switch, {
               on: perfCvOn,
               onChange: (next) => setPerfCv(next),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '默认关。宿主的对话流本身已经做了虚拟化（只挂可见的那几条），再叠一层按需排版收益很小，还可能和它的高度测量抢滚动条；只有在超长会话里滚动手感仍然发涩时才值得打开（打开后刚滚进来的消息可能有一帧高度估算）。'),
+            h('div', { className: 'dsh-bg-hint' }, '除非别无他选,不建议开启该选项以提升微量性能表现,可能会导致意料之外的显示异常与卡顿'),
           );
         }
 
@@ -9068,26 +9164,26 @@ const VV_OPTIONS = [
           const clockCfg = widgetCfg.clock || THEME_DEFAULTS.widgets.clock;
           const statusCfg = widgetCfg.status || THEME_DEFAULTS.widgets.status;
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '每个 HUD 组件的外观各管各的，互不影响。这些都是本机设置，不进预设，改完立刻生效。'),
+
             groupTitle('时钟'),
             liveRow('时间轴', h(Switch, {
               on: clockCfg.timeline !== false,
               onChange: (next) => patchLive({ widgets: { clock: { timeline: next } } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '组件上沿一条直尺：每秒一格、每 10 秒一条中刻、每分钟一条长刻，一直在往左滚；中间那条发光的粗刻度和它下面的三角就是「现在」。'),
+
             liveRow('水位', h(Segmented, {
               options: CLOCK_WATER_OPTIONS,
               value: clockCfg.water,
               onChange: (id) => patchLive({ widgets: { clock: { water: id } } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '关：不画水。每分钟 / 每小时 / 每天：水位按这个周期从底部往上走，水满时闪一下再回到起点——起点也留着一道能看见的波峰。'),
+
             groupTitle('峰谷'),
             liveRow('时间轴', h(Switch, {
               on: statusCfg.timeline !== false,
               onChange: (next) => patchLive({ widgets: { status: { timeline: next } } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '高峰时整张卡会慢慢滚一道很淡的警戒线（只在高峰出现），空闲时没有。'),
-            h('div', { className: 'dsh-bg-hint' }, '余额位数变多时数码管会自动缩一档，卡片宽度基本不涨。'),
+
+
           );
         }
 
@@ -9096,16 +9192,16 @@ const VV_OPTIONS = [
           let liveScale = '2k';
           try { liveScale = window.__DSH_EXV__.get().ui.scale; } catch (error) { /* ignore */ }
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '按窗口实际大小挑一档。它只决定两件事：格阵的「间距」（格阵页那个 22px 基准 × 0.75 / 1 / 1.35）和本体面板的默认尺寸（含左侧树宽）。'),
+
             row('界面比例', h(Segmented, {
               options: UI_SCALE_OPTIONS,
               value: currentScale,
               onChange: (id) => patch({ ui: { scale: id } }),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '格子大小（格阵页）、格阵分辨率（格阵页）都不跟这一档走，各自有独立设置；文字大小也一律不动。'),
-            h('div', { className: 'dsh-bg-hint' }, currentScale === liveScale
-              ? '当前档位：' + (UI_SCALE_LABELS[currentScale] || currentScale) + '（已生效）。'
-              : '已选 ' + (UI_SCALE_LABELS[currentScale] || currentScale) + '，保存后要完全退出并重开 DSH 才生效——和主题色一样，间距和面板尺寸是启动时算的。'));
+            h('div', { className: 'dsh-bg-hint' }, '格子大小与格阵分辨率等有单独设置,不跟这一项走'),
+          );
+
+
         }
 
         if (node === 'other/boot') {
@@ -9118,8 +9214,8 @@ const VV_OPTIONS = [
 
         if (node === 'other/guide') {
           return h('div', { className: 'dsh-bg-section' },
-            h('div', { className: 'dsh-bg-hint' }, '首次打开主题时会自动走一遍：开场弹窗、三小只入口、组件编辑、桌面模式、背景编辑、全局菜单，最后一步打个勾。'),
-            h('div', { className: 'dsh-bg-hint' }, '重看不会改动任何设置，面板会自动收起来；中途可以随时跳过。'),
+
+
             row('引导', h('button', {
               type: 'button',
               className: 'dsh-bg-btn',
@@ -9144,9 +9240,9 @@ const VV_OPTIONS = [
               on: toolsAutoRetractOn,
               onChange: (next) => setToolsAutoRetract(next),
             })),
-            h('div', { className: 'dsh-bg-hint' }, '打开模式后按钮自动收成图标；关掉后保持展开，要不要挡住下面的东西由你自己决定。'),
+
             groupTitle('三小只'),
-            h('div', { className: 'dsh-bg-hint' }, '输入框旁那三颗模式按钮（组件编辑 / 背景编辑 / 桌面模式）。它们不跟「界面比例」缩放，大小和位置在这里单独调，并且随预设一起走。'),
+
             sliderRow('按钮大小', toolsCfg.size, 60, 160, (next) => patchLive({ tools: { size: next } }), (value) => `${value}%`, 100),
             row('位置模式', h(Segmented, {
               options: TOOLS_MODE_OPTIONS,
@@ -9156,15 +9252,15 @@ const VV_OPTIONS = [
             ...(toolsCfg.mode === 'fixed' ? [
               row('吸附角落', h(CornerPad, { value: toolsCfg.corner, onChange: (id) => patch({ tools: { corner: id } }) })),
               sliderRow('边距', toolsCfg.margin, 0, 100, (next) => patchLive({ tools: { margin: next } }), (value) => `${value}`, 10),
-              h('div', { className: 'dsh-bg-hint' }, '边距是基准值，按窗口短边的 0–20% 换算：窗口放大时实际边距按同一比例跟着变大，三小只始终贴着选定的那个角，窗口缩放时自动跟着走。'),
+
             ] : [
-              h('div', { className: 'dsh-bg-hint' }, '跟随模式：贴在输入框右侧、随输入框上下移动（右边栏打开时会自动让开）。'),
+
             ]),
             ...parallaxRows('widget'),
             groupTitle('位移呼吸'),
             ...widgetBreathingRows(draft.parallax && draft.parallax.widget ? draft.parallax.widget.breathing : null),
-            h('div', { className: 'dsh-bg-hint' }, '组件层自己的一份呼吸，和 LOGO 层、背景层互不影响；幅度 0 = 完全静止。'),
-            h('div', { className: 'dsh-bg-hint' }, '组件层跟随背景的缓慢漂移，视差强度和 LOGO 层是同一套数值——同样 100% 时两层走的距离一样多。关掉或者调到 0 就固定在摆放的位置上。组件的显隐 / 位置 / 缩放仍然用输入框旁那颗「组件编辑」按钮调。'));
+          );
+
         }
 
         return null;
@@ -9545,6 +9641,9 @@ const VV_OPTIONS = [
           id: def.id,
           label: String(def.label || def.id),
           editLabel: String(def.editLabel || def.label || def.id),
+          /* 第50棒：全局菜单「组件」条一行只有 3 个汉字宽（和内置「峰谷状态」→「峰谷」同一口径），
+             功能包可另给短名 menuLabel；不给就退回 editLabel / label，纯原版时这里没有插件项。 */
+          menuLabel: typeof def.menuLabel === 'string' ? def.menuLabel : '',
           storageKey: String(def.storageKey || ('dsh-widget-' + def.id + '-ratio')),
           sizeKey: String(def.sizeKey || ('dsh-widget-' + def.id + '-size')),
           defaultRatio: ratio,
@@ -11592,9 +11691,35 @@ const VV_OPTIONS = [
     };
     /* 「动作」母格的数据：parallax 的 __DSH_EXV_LIVE2D_MOTIONS__.all() 给当前模型全部动作，
        这里按 kind 去掉偷瞄池里的待机变体（wait_* / *_short / repeat）。 */
+    /* 第58棒：动作来源跟随当前生效的主人物——视觉增强包 overrides 接管 theme.vv（动态主人物+）时，
+       用视觉包 __DSH_EXV_VVPLUS__ 提供的动作表（大肥鱼：举手 / 竖手指 / 狗尾巴草 三个开↔关合并动作 + 脱捕 / IDLE）；
+       其它情况照旧用 parallax 的 __DSH_EXV_LIVE2D_MOTIONS__（少前等本体动态主人物）。以后视觉包补全少前 Live2D
+       走同一套 __DSH_EXV_LIVE2D_MOTIONS__ 接口即可，不需要再改这里。 */
+    const visualVvTakeover = () => {
+      try {
+        const packs = readVisualPacks();
+        for (const pack of packs) {
+          const o = pack && pack.overrides;
+          if (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, 'theme.vv')) return true;
+        }
+      } catch (error) { /* ignore */ }
+      return false;
+    };
+    const superMotionApi = () => {
+      try {
+        const vp = window.__DSH_EXV_VVPLUS__;
+        if (visualVvTakeover() && vp && typeof vp.motions === 'function' && typeof vp.play === 'function') {
+          const own = vp.motions();
+          if (Array.isArray(own) && own.length > 0) {
+            return { all: () => vp.motions(), play: (name) => vp.play(name) };
+          }
+        }
+      } catch (error) { /* ignore */ }
+      return window.__DSH_EXV_LIVE2D_MOTIONS__;
+    };
     const superMotions = () => {
       try {
-        const api = window.__DSH_EXV_LIVE2D_MOTIONS__;
+        const api = superMotionApi();
         if (!api || typeof api.all !== 'function') return [];
         const list = api.all();
         if (!Array.isArray(list)) return [];
@@ -11603,7 +11728,7 @@ const VV_OPTIONS = [
     };
     const superPlayMotion = (name) => {
       try {
-        const api = window.__DSH_EXV_LIVE2D_MOTIONS__;
+        const api = superMotionApi();
         if (!api || typeof api.play !== 'function' || !name) return;
         const result = api.play(name);
         if (result && typeof result.catch === 'function') result.catch(() => { /* 播不了就算了 */ });
@@ -11803,6 +11928,8 @@ const VV_OPTIONS = [
         id: 'mo-' + motion.name,
         label: String(motion.name || '').replace(/\.motion3\.json$/i, ''),
         tag: SUPER_MOTION_KIND_LABELS[motion.kind] || SUPER_MOTION_KIND_LABELS.other,
+        /* 第59棒：provider 声明 toggle:true 的动作是状态开关，行里画开关方块并显示实时 on；其余照旧是单发 + 类型标签 */
+        on: motion.toggle ? Boolean(motion.on) : undefined,
         title: motion.name + (motion.duration ? '（' + Number(motion.duration).toFixed(1) + 's）' : ''),
         motion,
       }));
@@ -12118,6 +12245,7 @@ const VV_OPTIONS = [
         if (!settingsNow.on) return;
         const size = Math.max(56, Math.round(SUPER_CELL_BASE * scale));
         const vvMode = (cfg.vv && cfg.vv.mode) || 'none';
+        const motionVvMode = visualVvTakeover() ? 'live2d' : vvMode;
         const freshMotions = superMotions();
         motionsRef.current = freshMotions;
         /* 留白不再手算：用一份摆在原点的布局量出四个方向各要留多少。
@@ -12126,7 +12254,7 @@ const VV_OPTIONS = [
           workspaces: workspacesRef.current,
           motions: freshMotions,
           components: superComponents(),
-          vvMode,
+          vvMode: motionVvMode,
           slots: settingsNow.slots,
           second: settingsNow.second,
           actionLabels: superActionLabels(),
@@ -12318,8 +12446,17 @@ const VV_OPTIONS = [
       /* 角色 / 图层开关可能在菜单开着的时候被改（预设、面板），订阅一次保持可用状态正确 */
       React.useEffect(() => {
         const store = storeApi();
-        if (!store || typeof store.subscribe !== 'function') return undefined;
-        return store.subscribe(() => setTick((value) => value + 1));
+        /* 第50棒：功能包注册 / 卸载播放器（dsh-exv-widgets-changed）时菜单立刻重读组件条，
+           不需要等配置变化；功能包不在时这个事件永远不派发，行为与原来一样。 */
+        const onWidgets = () => setTick((value) => value + 1);
+        window.addEventListener(WIDGET_PLUGIN_EVENT, onWidgets);
+        const unsubscribe = store && typeof store.subscribe === 'function'
+          ? store.subscribe(() => setTick((value) => value + 1))
+          : undefined;
+        return () => {
+          window.removeEventListener(WIDGET_PLUGIN_EVENT, onWidgets);
+          if (typeof unsubscribe === 'function') unsubscribe();
+        };
       }, []);
 
       const onOverlayDown = (event) => {
@@ -12367,6 +12504,8 @@ const VV_OPTIONS = [
           event.preventDefault();
           event.stopPropagation();
           superPlayMotion(motionEl.getAttribute('data-super-motion') || '');
+          /* 开关型动作播下后状态同步翻转，立刻重读动作表让方块显示新的开 / 关 */
+          setMotions(superMotions());
           setTick((value) => value + 1);
           return;
         }
@@ -12407,11 +12546,12 @@ const VV_OPTIONS = [
       const cfgNow = currentConfig();
       const settingsNow = superMenuSettings();
       const vvMode = (cfgNow.vv && cfgNow.vv.mode) || 'none';
+      const motionVvMode = visualVvTakeover() ? 'live2d' : vvMode;
       const layout = menu ? superLayoutOf(menu, {
         workspaces,
         motions,
         components: superComponents(),
-        vvMode,
+        vvMode: motionVvMode,
         slots: settingsNow.slots,
         second: settingsNow.second,
         actionLabels: superActionLabels(),
@@ -12481,7 +12621,8 @@ const VV_OPTIONS = [
               key: 'row-' + row.id,
               className: rowClass,
               'data-open': open ? '' : undefined,
-              title: strip.kind === 'layer' ? ((rowOn ? '关闭' : '打开') + row.label) : row.title,
+              title: strip.kind === 'layer' ? ((rowOn ? '关闭' : '打开') + row.label)
+                : (strip.kind === 'motion' && row.motion && row.motion.toggle ? ((rowOn ? '关闭' : '打开') + row.label) : row.title),
               style: {
                 left: row.rect.left - strip.box.left,
                 top: row.rect.top - strip.box.top,
@@ -12503,7 +12644,7 @@ const VV_OPTIONS = [
             }
             rows.push(h('div', attrs,
               h('span', { className: 'dsh-super-layer-name' }, row.label),
-              strip.kind === 'layer' || strip.kind === 'widget'
+              strip.kind === 'layer' || strip.kind === 'widget' || (strip.kind === 'motion' && row.motion && row.motion.toggle)
                 ? h('span', { className: 'dsh-super-layer-sw', 'data-on': rowOn ? '' : undefined })
                 : (row.tag ? h('span', { className: 'dsh-super-layer-tag' }, row.tag) : null)));
             if (row.modes && row.rowRect) {
@@ -13458,6 +13599,10 @@ const VV_OPTIONS = [
       /* 3.0final：功能包注册的 HUD 组件。列表、尺寸都是本体通用状态，
          组件内容由功能包自己的 render 返回；功能包晚于本体加载也没关系（事件会补一次）。 */
       const [pluginWidgets, setPluginWidgets] = React.useState(readPluginWidgets);
+      /* 第50棒：__DSH_EXV_WIDGETS__ 是挂载时注册一次的闭包，读插件组件必须走 ref，不能读挂载那一刻的空数组。
+         功能包不在时 readPluginWidgets() 永远返回 []，下面的列表与纯原版逐项一致。 */
+      const pluginWidgetsRef = React.useRef(pluginWidgets);
+      pluginWidgetsRef.current = pluginWidgets;
       React.useEffect(() => {
         const onChanged = () => {
           setPluginWidgets(readPluginWidgets());
@@ -13537,7 +13682,11 @@ const VV_OPTIONS = [
       hiddenWidgetsRef.current = hiddenWidgets;
       React.useEffect(() => {
         const allIds = WIDGET_REGISTRY.map((item) => item.id);
-        const componentDefs = WIDGET_REGISTRY.filter((item) => !item.group || item.id === CLIP_IDS[0]);
+        /* 第50棒：超级全局菜单「组件」条 = 本体自带组件 + 功能包通过扩展点注册的组件（播放器）。
+           每次调用现读 ref：功能包晚加载 / 卸载后列表立刻跟着变；不在时不出现任何占位。 */
+        const componentDefsNow = () => WIDGET_REGISTRY
+          .concat(pluginWidgetsRef.current || [])
+          .filter((item) => item && (!item.group || item.id === CLIP_IDS[0]));
         const current = () => hiddenWidgetsRef.current || [];
         const membersOf = (def) => (def.group ? CLIP_IDS : [def.id]);
         const notepadMode = () => {
@@ -13553,9 +13702,9 @@ const VV_OPTIONS = [
             setHiddenWidgets(wanted);
           },
           /* 2.9.0：超级全局菜单「母格 2 · 组件」用——5 个组件各自的开关 + 单选模式 */
-          components: () => componentDefs.map((def) => {
+          components: () => componentDefsNow().map((def) => {
             const members = membersOf(def);
-            const modeDef = WIDGET_MODES[def.id];
+            const modeDef = WIDGET_MODES[def.id] || def.modes || null;
             const modes = def.id === 'notepad'
               ? [{ id: 'note', label: '笔记' }, { id: 'todo', label: '待办' }]
               : (modeDef ? modeDef.options.map((option) => ({ id: option.id, label: option.label })) : []);
@@ -13564,14 +13713,14 @@ const VV_OPTIONS = [
               : (widgetModesRef.current[def.id] || (modeDef && modeDef.defaultMode) || '');
             return {
               id: def.id,
-              label: def.editLabel || def.label,
+              label: def.menuLabel || def.editLabel || def.label,
               on: members.some((id) => current().indexOf(id) < 0),
               mode,
               modes,
             };
           }),
           toggleComponent: (id) => {
-            const def = componentDefs.find((item) => item.id === id);
+            const def = componentDefsNow().find((item) => item.id === id);
             if (!def) return false;
             const members = membersOf(def);
             const on = members.some((member) => current().indexOf(member) < 0);
@@ -13590,8 +13739,9 @@ const VV_OPTIONS = [
               try { window.dispatchEvent(new CustomEvent('dsh-exv-notepad-mode', { detail: { mode: next } })); } catch (error) { /* ignore */ }
               return true;
             }
-            const def = WIDGET_MODES[id];
-            if (!def || !def.options.some((option) => option.id === mode)) return false;
+            const pluginDef = (pluginWidgetsRef.current || []).find((item) => item.id === id);
+            const def = WIDGET_MODES[id] || (pluginDef && pluginDef.modes);
+            if (!def || !Array.isArray(def.options) || !def.options.some((option) => option.id === mode)) return false;
             setWidgetMode(id, mode);
             return true;
           },

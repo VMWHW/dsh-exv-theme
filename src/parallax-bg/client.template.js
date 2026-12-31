@@ -668,6 +668,9 @@ const THEME_DEFAULTS = {
       '#dsh-parallax .pl-logos[data-corner="bl"] { top: auto; bottom: var(--pl-logo-y, 64px); left: var(--pl-logo-x, 36px); right: auto; align-items: flex-start; transform-origin: bottom left; }',
       /* 2.6.2：logo 层抬到暗角层（z-index 9）之上，右上角标志不再被暗角压暗 */
       '#dsh-parallax .pl[data-layer="logos"] { z-index: 10; }',
+  /* 第57棒：宿主 0.4.0-rc.1 插件管理页有固定页头工具条（稳定标记 data-plugin-bar），右上装饰 LOGO 会压住「刷新 / 添加插件」；
+     只在插件页隐藏 LOGO 层，离开页面选择器即失效、LOGO 原样恢复，不改宿主按钮也不动用户 LOGO 配置。 */
+  'body:has([data-plugin-bar]) #dsh-parallax .pl[data-layer="logos"] { opacity: 0 !important; visibility: hidden !important; }',
       '#dsh-parallax .pl-logo { display: block; opacity: 1; color: var(--dsh-accent); filter: drop-shadow(0 0 10px rgba(var(--dsh-accent-rgb, 0,255,240), 0.35)); }',
       '#dsh-parallax .pl-logo > svg { display: block; width: 100%; height: 100%; }',
       /* 2.9.2-gfl：原色位图不挂主题色泛光；蒙版标和 <img> 都铺满容器 */
@@ -2198,7 +2201,24 @@ const THEME_DEFAULTS = {
       /* 网格点阵跟着主色与格子几何走（CSS 里的 data URL 不能吃变量，只能整条规则重写） */
       syncGridAccent();
 
-      const rainControl = startRain(canvas, gridCanvas, () => config, () => (config && config.vv.mode !== 'none' ? vv : null));
+      /* 第58棒：视觉增强包的「动态主人物+」用 overrides['theme.vv'] 接管主人物时，
+         本体主人物（静态图 / 动态 Live2D）暂停并隐藏，让出生态位；接管解除后自动回来。
+         ⚠️ 必须声明在 startRain 之前：startRain 构造时会同步调用 vv 目标 getter，
+         之前放在 applyConfig 前导致 TDZ（Cannot access 'vvTakenOver' before initialization），
+         parallax 整个 mount 失败、只剩默认静态立绘 —— 第58棒第一版踩过。 */
+      let vvTakenOver = false;
+      const vvOverrideOn = () => {
+        try {
+          const list = window.__DSH_EXV_VISUAL_PACKS__;
+          if (!Array.isArray(list)) return false;
+          for (const pack of list) {
+            const o = pack && pack.overrides;
+            if (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, 'theme.vv')) return true;
+          }
+        } catch (error) { /* ignore */ }
+        return false;
+      };
+      const rainControl = startRain(canvas, gridCanvas, () => config, () => (config && config.vv.mode !== 'none' && !vvTakenOver ? vv : null));
 
       /* 格子大小是即时滑条：不重建视图，只换几何 + 重排雨丝 + 重写点阵规则 */
       if (store && typeof store.subscribe === 'function') {
@@ -3223,8 +3243,10 @@ const THEME_DEFAULTS = {
       window.addEventListener('resize', layoutLive2D);
 
       const applyConfig = (next) => {
-        const wasLive = Boolean(config && config.vv.mode === 'live2d');
+        const wasLive = Boolean(config && config.vv.mode === 'live2d' && !vvTakenOver);
         config = next;
+        vvTakenOver = vvOverrideOn();
+        const vvMode = vvTakenOver ? 'none' : next.vv.mode;
         const preset = BACKGROUND_PRESETS[next.background.preset] || BACKGROUND_PRESETS.default;
         /* 2.9.2：本地壁纸优先（对齐方式：cover/contain/fill/tile/center）。图没了就退回内置背景 */
         const localBg = next.background.preset === 'local'
@@ -3273,9 +3295,9 @@ const THEME_DEFAULTS = {
         logoInner.style.setProperty('--pl-logo-x', Math.max(0, Number(next.logos.marginX) || 0) + 'px');
         logoInner.style.setProperty('--pl-logo-y', Math.max(0, Number(next.logos.marginY) || 0) + 'px');
         syncLogoArt(next.logos.preset);
-        vvWrap.style.display = next.vv.mode === 'none' ? 'none' : '';
-        vvWrap.dataset.mode = next.vv.mode;
-        const live = next.vv.mode === 'live2d';
+        vvWrap.style.display = vvMode === 'none' ? 'none' : '';
+        vvWrap.dataset.mode = vvMode;
+        const live = vvMode === 'live2d';
         vv.style.display = live && live2d.loaded ? 'none' : '';
         live2dCanvas.style.display = live && live2d.loaded ? '' : 'none';
         if (live) {
@@ -3316,6 +3338,10 @@ const THEME_DEFAULTS = {
         applyConfig(config);
         var unsubscribe = store.subscribe(applyConfig);
       }
+      /* 第58棒：视觉增强包配置变化（动态主人物+ 接管 / 解除接管）时立即重算一次 */
+      try {
+        window.addEventListener('dsh-exv-visual-config', () => { if (config) applyConfig(config); });
+      } catch (error) { /* ignore */ }
 
       let targetX = 0;
       let targetY = 0;
@@ -3459,8 +3485,9 @@ const THEME_DEFAULTS = {
           raf = 0;
         }
         rainControl.setActive(pageActive);
-        setLive2DActive(pageActive && Boolean(config && config.vv.mode === 'live2d'));
-        if (pageActive && live2d.model && config && config.vv.mode === 'live2d'
+        vvTakenOver = vvOverrideOn();
+        setLive2DActive(pageActive && Boolean(config && config.vv.mode === 'live2d') && !vvTakenOver);
+        if (pageActive && live2d.model && config && config.vv.mode === 'live2d' && !vvTakenOver
           && !live2d.entrancePending
           && live2d.manager && live2d.manager.isFinished && live2d.manager.isFinished()
           && live2d.startIdle) {
